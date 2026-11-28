@@ -74,7 +74,7 @@ test("with the real design tooling: creates and registers one diagram in a fixtu
     execFileSync(py, ["-B", "-m", "tools.design", "new", "feature", "--name", "Road pipes", "--root", ws], { cwd: ws });
     const made = await newDiagram({ python: py, root: ws }, { owner: "FD-0001", title: "Pipe flow", category: "process" });
     assert.deepEqual(made, { path: "designs/features/diagrams/road-pipes_process_pipe-flow.md", diagram_id: "FD-0001-D1",
-                             owner: "FD-0001", category: "process" });
+                             owner: "FD-0001", category: "process", format: "mermaid-md" });
     assert.ok(fs.readFileSync(path.join(ws, "designs/diagrams/registry.yml"), "utf8").includes("FD-0001-D1"));
     await assert.rejects(newDiagram({ python: py, root: ws }, { owner: "FD-0001", title: "Pipe flow", category: "process" }),
                          /already exists; nothing was overwritten/);

@@ -53,9 +53,10 @@ SCHEMA_VERSION = 1
 # list and its tests; removing or renaming one needs a version bump and a migration command.
 CATEGORIES = ("system-architecture", "data-model", "process", "sequence", "state", "ui", "legend", "other")
 # Formats accepted now; the reserved ones are known but refused until their own approved work.
-FORMATS = ("mermaid-md", "mermaid-embedded")
-RESERVED_FORMATS = {"drawio-svg": "visual diagrams arrive with the draw.io integration (PR C)",
-                    "mermaid-mmd": "reserved for a later, separately approved design",
+FORMATS = ("mermaid-md", "drawio-svg", "mermaid-embedded")
+STANDALONE_FORMATS = ("mermaid-md", "drawio-svg")      # a source file of its own (drawio-svg: T-97 lane C1, drawio.py)
+EXTENSIONS = {"mermaid-md": ".md", "drawio-svg": ".drawio.svg"}
+RESERVED_FORMATS = {"mermaid-mmd": "reserved for a later, separately approved design",
                     "dbml": "reserved for a later, separately approved design"}
 STATUSES = ("active", "retired")
 STALE_LOCK_SECONDS = 600
@@ -261,6 +262,7 @@ class SourceFile:
     title: str
     feature_id: str
     owner_document: str
+    format: str = "mermaid-md"    # drawio-svg: read from the root cell (drawio.py); title is '' (registry only)
 
 
 def source_files(root: Path) -> list[SourceFile]:
@@ -292,7 +294,8 @@ def source_files(root: Path) -> list[SourceFile]:
             v = meta.get(key)
             return " ".join(v.split()) if isinstance(v, str) else ""
         out.append(SourceFile(rel, did.strip(), text("title"), text("feature_id"), text("owner_document")))
-    return out
+    from . import drawio                              # visual sources: identity on the root cell (lane C1)
+    return out + drawio.source_files(root)
 
 
 def _exact_case_exists(root: Path, rel: str) -> bool:
@@ -326,8 +329,10 @@ def approved_directory_problem(kind: str, fmt: str, path: str, owner_ref: str) -
         parts = path.split("/")
         if not (path.startswith(FEATURES + "/") and "diagrams" in parts[2:-1]):
             return f"feature-owned sources belong in a diagrams/ folder under {FEATURES}/ (U12)"
-    if fmt == "mermaid-md" and not path.endswith(".md"):
+    if fmt == "mermaid-md" and (not path.endswith(".md") or path.lower().endswith(".drawio.svg")):
         return "a mermaid-md source must be a .md file"
+    if fmt == "drawio-svg" and not path.endswith(".drawio.svg"):
+        return "a drawio-svg source must be a .drawio.svg file"
     return ""
 
 
@@ -345,7 +350,7 @@ def problems(root: Path, features: list[Feature] | None = None, reg: Registry | 
     file_ids: dict[str, list[SourceFile]] = {}
     for s in files.values():
         file_ids.setdefault(s.diagram_id, []).append(s)
-    registered_paths = {e.path for e in reg.entries if e.format == "mermaid-md"}
+    registered_paths = {e.path for e in reg.entries if e.format in STANDALONE_FORMATS}
     for e in reg.entries:
         where = f"line {e.line}: {e.diagram_id}"
         # E9: owner and ID prefix
@@ -380,7 +385,7 @@ def problems(root: Path, features: list[Feature] | None = None, reg: Registry | 
                                              + f"; if the heading was renamed, re-point it explicitly with `python -m "
                                              f"tools.design registry relink {e.diagram_id} --heading <anchor>` (E7, U11)"))
             continue
-        # mermaid-md: the source file
+        # mermaid-md and drawio-svg: the source file
         if not _exact_case_exists(root, e.path):
             moved = sorted(s.path for s in file_ids.get(e.diagram_id, []) if s.path not in registered_paths)
             if len(moved) > 1:                         # PR B2b-2a: ambiguous, never guessed
@@ -397,6 +402,10 @@ def problems(root: Path, features: list[Feature] | None = None, reg: Registry | 
                 out.append(Problem(REGISTRY, f"{where}'s source {e.path} does not exist (E7)"))
             continue
         s = files.get(e.path)
+        if e.format == "drawio-svg":                     # identity on the root cell (lane C1)
+            from . import drawio
+            out += drawio.registered_problems(root, e, s)
+            continue
         if s is None:
             out.append(Problem(e.path, f"registered as {e.diagram_id} but has no diagram_id in its front matter (E3)"))
             continue
@@ -416,7 +425,8 @@ def problems(root: Path, features: list[Feature] | None = None, reg: Registry | 
         if s.path in registered_paths:
             continue
         e = by_id.get(s.diagram_id)
-        if e is not None and e.format == "mermaid-md" and _exact_case_exists(root, e.path):
+        adopt_hint = " --title <title>" if s.format == "drawio-svg" else ""
+        if e is not None and e.format in STANDALONE_FORMATS and _exact_case_exists(root, e.path):
             out.append(Problem(s.path, f"is a copy of {s.diagram_id} ({e.path}): create diagrams with `python -m "
                                        "tools.design new diagram` (E4)"))
         elif e is None and not (DIAGRAM_ID.match(s.diagram_id) or DOCUMENT_DIAGRAM_ID.match(s.diagram_id)):
@@ -425,12 +435,13 @@ def problems(root: Path, features: list[Feature] | None = None, reg: Registry | 
                                        "tools.design new diagram` (E5)"))
         elif e is None:
             out.append(Problem(s.path, f"{s.diagram_id} is not registered: run `python -m tools.design registry adopt "
-                                       f"{s.path} --category <category>` (E5)"))
+                                       f"{s.path} --category <category>{adopt_hint}` (E5)"))
         elif e.format == "mermaid-embedded" and e.status == "active" and posixpath.dirname(s.path) == DOCUMENT_SOURCES:
             out.append(Problem(s.path, f"holds {s.diagram_id}, which is still registered as embedded in {e.path}: "
                                        f"extraction not finished; run `python -m tools.design registry extract "
                                        f"{s.diagram_id} --path {s.path} --snapshot <file>` (T-97 M1)"))
-    return out + extraction_problems(root, reg)
+    from . import drawio                                 # E10, unsafe SVG, E5 without an ID, E13 (lane C1)
+    return out + extraction_problems(root, reg) + drawio.file_problems(root, reg)
 
 
 def extraction_problems(root: Path, reg: Registry) -> list[Problem]:
@@ -790,11 +801,16 @@ def all_ids(root: Path, reg: Registry) -> list[str]:
 
 # --------------------------------------------------------------------------- operations
 
-def adopt(root: Path, rel: str, category: str) -> Entry:
+def adopt(root: Path, rel: str, category: str, title: str | None = None, feature: str | None = None) -> Entry:
     """Register an existing, unregistered standalone Mermaid source (for example one left by
-    an interrupted `new diagram`, or made before the registry existed). Writes only the registry."""
+    an interrupted `new diagram`, or made before the registry existed). Writes only the registry.
+    A `.drawio.svg` source is adopted by drawio.adopt (it needs `title`, and `feature` when the
+    file has no ID yet)."""
     root = Path(root).resolve()
     rel = posixpath.normpath(rel.replace("\\", "/"))
+    if rel.lower().endswith(".drawio.svg"):
+        from . import drawio
+        return drawio.adopt(root, rel, category, title, feature)
     if category not in CATEGORIES:
         raise DesignError(f"--category must be one of {', '.join(CATEGORIES)}")
     with lock(root):
@@ -895,7 +911,7 @@ def relink(root: Path, ident: str, path: str | None = None, title: str | None = 
         source_rewrite = None
         if path is not None:
             new = posixpath.normpath(path.replace("\\", "/"))
-            if e.format != "mermaid-md":
+            if e.format not in STANDALONE_FORMATS:
                 raise DesignError(f"{e.diagram_id} is {e.format}: only standalone sources can be moved")
             problem = path_syntax_problem(new) or approved_directory_problem(e.owner_kind, e.format, new, e.owner_ref)
             if problem:
@@ -961,6 +977,9 @@ def references(root: Path, entry: Entry, reg: Registry | None = None) -> list[st
             cf = item.get("created_from") if isinstance(item, dict) else None
             if isinstance(cf, dict) and cf.get("diagram") in names:
                 out.append(f"{REGISTRY}: {item.get('diagram_id')} was created from it")
+    if entry.format == "drawio-svg":                     # hand-written image links (7.6; lane C1)
+        from . import drawio
+        out += drawio.image_references(root, entry)
     return out
 
 
