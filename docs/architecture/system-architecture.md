@@ -14,7 +14,8 @@ the code at specific lines so you can follow along.
   dependencies and waves; live task status is in
   [Project #1](https://github.com/users/adrianfarhat/projects/1) (private)).
 - Diagrams use Mermaid. They render on GitHub and in VS Code with the
-  "Markdown Preview Mermaid Support" extension.
+  "Markdown Preview Mermaid Support" extension. Each diagram's source is in
+  `docs/architecture/diagrams/`; this page shows a generated copy of it.
 - Diagram legend, authority map and documentation rules: [conventions.md](conventions.md).
 
 ## 1. Current state: the big picture

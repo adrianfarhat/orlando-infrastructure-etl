@@ -5,10 +5,10 @@
 > source-change refresh and conflict review (PR B2a), closed-document updates as
 > recoverable transactions (PR B2b-1), registry moves (PR B2b-2a), the Feature Designer
 > rename integration (PR B2b-2b), the T-98 blank-line placeholder, the M1 extraction,
-> generated-copy and verification tooling (M1-0), and draw.io visual diagrams
-> (`drawio-svg`: the tooling, PR C1, and Feature Designer, PR C2; sections 4, 6.6, 10
-> and 11; E10, E13). Not yet done: the extraction itself
-> (M1, one document at a time; section 12.2; no diagram is migrated yet), and Extract to
+> generated-copy and verification tooling (M1-0), the M1 migration itself (all 14
+> architecture diagrams have standalone sources and generated copies; section 12.2),
+> and draw.io visual diagrams (`drawio-svg`: the tooling, PR C1, and Feature Designer,
+> PR C2; sections 4, 6.6, 10 and 11; E10, E13). Not yet done: Extract to
 > diagram source for features (section 7.7). Sections that describe something not built say "planned".
 > These statements name what exists; verification evidence is in the
 > [Evidence log](../agents/task-board.md#evidence-log), not here (see the
@@ -87,8 +87,7 @@ section does not change with each M1 document.
   (section 7.6).
 - **Git:** a repository `.gitattributes` with the one rule `*.drawio.svg diff=drawio -merge`
   (section 11).
-- Not present today: `docs/architecture/diagrams/` (created by the first M1 document) and
-  any committed `.drawio.svg` diagram.
+- Not present today: any committed `.drawio.svg` diagram.
 
 ## 3. Owners, IDs and the registry
 
@@ -1077,7 +1076,13 @@ diagrams as `AD-0001` to `AD-0014`.
 
 ### 12.2 Stage M1: extract per document
 
-One document at a time, one pull request per document, in the order conventions.md,
+**Status: M1 is complete.** All 14 architecture diagrams are extracted: each is a
+`mermaid-md` entry with a standalone source in `docs/architecture/diagrams/` and a
+generated copy in its owning document, and no `mermaid-embedded` entry remains. The
+four documents were migrated in one branch, with the steps below verified for each
+document, instead of one pull request per document.
+
+The procedure as designed: one document at a time, one pull request per document, in the order conventions.md,
 database-schema.md, etl-workflow.md, system-architecture.md, after the tooling (M1-0).
 technical-lead edits `docs/architecture/`; the main conversation runs the registry and
 index commands. Before the first document, the main conversation records the
@@ -1111,6 +1116,9 @@ their registry fields, each source's and copy's exact Mermaid and fence lines ag
 the snapshot, each document equal to its snapshot once the marker and comment lines are
 removed (V4), the architecture index count and aliases, the legend anchor and the
 absence of Mermaid on this page. V7 (`check` and `index --check`) is run separately.
+V4 is a migration-time check against the pre-migration snapshot: from the commit after
+the migration on, it reports every architecture document changed since then (this page
+and system-architecture.md first), which is expected and not a migration defect.
 The rendering comparison and the remaining steps are on the T-97 card.
 
 **Decided for M1** (DECISIONS entry "T-97 M1 — implementation choices"):
