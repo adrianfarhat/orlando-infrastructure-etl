@@ -310,9 +310,11 @@ function py(args) { try { return execFileSync(PY, ["-B", ...args], { cwd: WS, en
     await app.host("command", { id: "notifications.clearAll" });
     await f.locator(`.edit-diagram[data-id="${CRED}"]`).scrollIntoViewIfNeeded();
     await f.locator(`.edit-diagram[data-id="${CRED}"]`).click();
-    const tab = await waitFor(async () => (await app.host("tabs")).find((t) => t.label === "system-architecture.md" && t.kind === "text"));
+    // the authoritative source, as registered: the architecture document before T-97 M1, its standalone source after
+    const credSrc = JSON.parse(py(["-m", "tools.design", "resolve", CRED])).path;
+    const tab = await waitFor(async () => (await app.host("tabs")).find((t) => t.label === path.basename(credSrc) && t.kind === "text"));
     const line = await waitFor(() => app.page.locator(".line-numbers.active-line-number").allTextContents().then((x) => { const n = x.map((s) => s.trim()).filter(Boolean); return n.length ? n : null; }), 10000) || [];
-    const src = fs.readFileSync(path.join(WS, "docs/architecture/system-architecture.md"), "utf8").split(/\r?\n/);
+    const src = fs.readFileSync(path.join(WS, credSrc), "utf8").split(/\r?\n/);
     const toast = await waitFor(() => app.page.locator(".notifications-toasts").innerText().catch(() => ""), 8000);
     rec("8 / B6 the pencil on an architecture diagram opens the authoritative Mermaid line, with the technical-lead workflow notice",
         !!tab && line && line.some((n) => src[+n - 1] && src[+n - 1].startsWith("```mermaid")) && /technical-lead's documentation workflow/.test(toast || ""),
@@ -687,9 +689,10 @@ async function prB1Steps() {
     await designerKey("Home"); await sleep(500);                       // focus back in the view, as a person would click
     await open(OWNED); const other = await activeIs(path.basename(otherSrc));
     await designerKey("Home");                                        // as a click on the pencil would: the view has the focus
-    await f.evaluate((id) => window.FD_HOST.api.postMessage({ type: "editDiagram", id }), CRED_ALIAS); const byAlias = await activeIs("system-architecture.md");
+    const credFile = path.basename(JSON.parse(py(["-m", "tools.design", "resolve", CRED_ALIAS])).path);   // registered source (T-97 M1)
+    await f.evaluate((id) => window.FD_HOST.api.postMessage({ type: "editDiagram", id }), CRED_ALIAS); const byAlias = await activeIs(credFile);
     rec("B6 the pencil opens the authoritative source: this feature's, another feature's (no copy), and an architecture diagram by its former catalog ID",
-        own === path.basename(OWN_SRC) && other === path.basename(otherSrc) && byAlias === "system-architecture.md", { own, other, byAlias });
+        own === path.basename(OWN_SRC) && other === path.basename(otherSrc) && byAlias === credFile, { own, other, byAlias, credFile });
   });
 
   await step("B2c conflicts and changed sources are never hidden", async () => {
