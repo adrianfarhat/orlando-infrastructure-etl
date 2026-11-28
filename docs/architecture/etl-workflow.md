@@ -26,6 +26,8 @@ updates rows instead of duplicating them. None of them ever deletes a row.
 
 Streets and wastewater follow this pattern. The manholes loader differs: it imports a saved GeoJSON file, which it refreshes only with `--download` by paging through ArcGIS by offset, and it validates every feature before connecting. Only the wastewater loader has the safety gate today (T-61 plans it for the other two). Streets also creates no table (step 6) and has no database count check (step 8). The per-loader diagrams below show each one exactly.
 
+<!-- diagram:start AD-0005 sha256:d16381984395a06d -->
+<!-- generated copy of AD-0005 from diagrams/etl-workflow_process_common-pattern.md: edit the source, not this copy -->
 ```mermaid
 flowchart LR
   %% diagram-type: process
@@ -38,6 +40,7 @@ flowchart LR
   G --> H["7. UPSERT rows,<br/>COMMIT"]
   H --> I["8. Count check"]
 ```
+<!-- diagram:end -->
 
 **Why fetch IDs first?** ArcGIS services cap how many features one request
 returns. Asking for the full ID list first, then requesting exact ID batches,
@@ -51,6 +54,8 @@ What each loader actually checks: streets compares every batch with the IDs it a
 
 ### Streets → `road_segments`
 
+<!-- diagram:start AD-0006 sha256:6b70484d68dec2c8 -->
+<!-- generated copy of AD-0006 from diagrams/etl-workflow_process_streets-road-segments.md: edit the source, not this copy -->
 ```mermaid
 flowchart TD
   %% diagram-type: process
@@ -67,6 +72,7 @@ flowchart TD
   S8 -->|"no"| SX
   S8 -->|"yes"| S9["Print summary<br/>(no database count check)"]
 ```
+<!-- diagram:end -->
 
 Code: IDs [:44-52](../../extractors/load_orlando_streets.py#L44-L52) ·
 batch check [:150-157](../../extractors/load_orlando_streets.py#L150-L157) ·
@@ -76,6 +82,8 @@ per-batch commit [:163](../../extractors/load_orlando_streets.py#L163).
 
 ### Wastewater → `utility_lines`
 
+<!-- diagram:start AD-0007 sha256:2508b8aec5c25b20 -->
+<!-- generated copy of AD-0007 from diagrams/etl-workflow_process_wastewater-utility-lines.md: edit the source, not this copy -->
 ```mermaid
 flowchart TD
   %% diagram-type: process
@@ -95,6 +103,7 @@ flowchart TD
   W11 -->|"yes"| WW["Print WARNING<br/>(stale or deleted source rows?)"]
   W11 -->|"no"| WF["Finished"]
 ```
+<!-- diagram:end -->
 
 Code: retries [:35-64](../../extractors/load_orlando_wastewater.py#L35-L64) ·
 ID check [:86-122](../../extractors/load_orlando_wastewater.py#L86-L122) ·
@@ -107,6 +116,8 @@ count and warning [:306-326](../../extractors/load_orlando_wastewater.py#L306-L3
 
 ### Manholes → `manholes`
 
+<!-- diagram:start AD-0008 sha256:8c33c0e033cac62e -->
+<!-- generated copy of AD-0008 from diagrams/etl-workflow_process_manholes.md: edit the source, not this copy -->
 ```mermaid
 flowchart TD
   %% diagram-type: process
@@ -124,6 +135,7 @@ flowchart TD
   M10 -->|"no"| MR["RuntimeError, whole run<br/>ROLLED BACK"]
   M10 -->|"yes"| MC["COMMIT on leaving<br/>the connection block"]
 ```
+<!-- diagram:end -->
 
 Code: download [:39-107](../../extractors/load_orlando_manholes.py#L39-L107) ·
 validation [:133-167](../../extractors/load_orlando_manholes.py#L133-L167) ·
@@ -142,6 +154,8 @@ purpose.
 
 ## Safety gates
 
+<!-- diagram:start AD-0009 sha256:706c98936e99f8fd -->
+<!-- generated copy of AD-0009 from diagrams/etl-workflow_process_safety-gates.md: edit the source, not this copy -->
 ```mermaid
 flowchart TD
   %% diagram-type: process
@@ -152,6 +166,7 @@ flowchart TD
   AP -->|"no"| STOP["Do not run"]
   AP -->|"yes"| RUN["Run: upserts overwrite<br/>real rows in public"]
 ```
+<!-- diagram:end -->
 
 - Only the wastewater loader has a dry-run mode so far. **Streets and manholes
   write on every run.** Adding the same dry-run default is planned as **T-61**

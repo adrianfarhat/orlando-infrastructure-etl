@@ -15,6 +15,8 @@ to writing SQL against it safely.
 
 ## 1. Current model (built): schema `public`, real data
 
+<!-- diagram:start AD-0002 sha256:ef121b47802616d0 -->
+<!-- generated copy of AD-0002 from diagrams/database-schema_data-model_current-model.md: edit the source, not this copy -->
 ```mermaid
 erDiagram
   %% diagram-type: er
@@ -52,6 +54,7 @@ erDiagram
     timestamptz imported_at
   }
 ```
+<!-- diagram:end -->
 
 ### There are no foreign keys
 
@@ -103,6 +106,8 @@ Columns that point into `public` are marked "ref public.…": whether they becom
 enforced foreign keys or logical links is undecided (T-60, first question below).
 Only references inside the proposed schemas keep `FK`.
 
+<!-- diagram:start AD-0003 sha256:15667a76b4671522 -->
+<!-- generated copy of AD-0003 from diagrams/database-schema_data-model_target-model.md: edit the source, not this copy -->
 ```mermaid
 erDiagram
   %% diagram-type: er
@@ -172,6 +177,7 @@ erDiagram
     numeric value
   }
 ```
+<!-- diagram:end -->
 
 ### Spatial relationships (proposed, computed)
 
@@ -210,6 +216,8 @@ professional team would. **Read the whole section before running anything.**
 
 ### (a) The team workflow
 
+<!-- diagram:start AD-0004 sha256:6c8e58a3393facfe -->
+<!-- generated copy of AD-0004 from diagrams/database-schema_process_team-workflow.md: edit the source, not this copy -->
 ```mermaid
 flowchart LR
   %% diagram-type: process
@@ -222,6 +230,7 @@ flowchart LR
   F -->|"yes"| H["Versioned migration file:<br/>forward + rollback SQL"]
   H --> I["User approval,<br/>then apply"]
 ```
+<!-- diagram:end -->
 
 - **Explore read-only first.** Look before you change anything.
 - **`EXPLAIN` shows the plan without running the query. `EXPLAIN ANALYZE` runs

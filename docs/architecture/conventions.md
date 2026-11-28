@@ -49,6 +49,8 @@ Legend (conventions.md): thick solid border = verified · thin solid border + "(
 
 Example:
 
+<!-- diagram:start AD-0001 sha256:6ff62f4dd7084d61 -->
+<!-- generated copy of AD-0001 from diagrams/conventions_legend_implementation-status.md: edit the source, not this copy -->
 ```mermaid
 flowchart LR
   %% diagram-type: example
@@ -71,6 +73,7 @@ flowchart LR
   class P planned
   class X external
 ```
+<!-- diagram:end -->
 
 Rules:
 

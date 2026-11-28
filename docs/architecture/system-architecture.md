@@ -24,6 +24,8 @@ Read it left to right. **Thick arrows are writes** and need user approval
 
 Legend ([conventions.md](conventions.md#1-implementation-status-legend)): thick solid border = verified · thin solid border + "(unverified)" = built, no recorded verification · dashed border + "(planned)" = not built · grey, in an "External" group = not ours.
 
+<!-- diagram:start AD-0010 sha256:320dd06ef4b28b05 -->
+<!-- generated copy of AD-0010 from diagrams/system-architecture_system-architecture_current-state.md: edit the source, not this copy -->
 ```mermaid
 flowchart LR
   %% diagram-type: architecture
@@ -71,6 +73,7 @@ flowchart LR
   class ETL,RAW,T1,T2,T3,POOL,API,UI unverified
   class ARC,OFM external
 ```
+<!-- diagram:end -->
 
 ### Credential boundary
 
@@ -81,6 +84,8 @@ stops that, which is why T-57 proposes a read-only role
 
 Legend: as in section 1 ([conventions.md](conventions.md#1-implementation-status-legend)).
 
+<!-- diagram:start AD-0011 sha256:d4010cdbfbacf012 -->
+<!-- generated copy of AD-0011 from diagrams/system-architecture_system-architecture_credential-boundary.md: edit the source, not this copy -->
 ```mermaid
 flowchart LR
   %% diagram-type: architecture
@@ -102,6 +107,7 @@ flowchart LR
   class E1,E2,ROLE,ETL,APP unverified
   class NEON external
 ```
+<!-- diagram:end -->
 
 **Why the design looks like this**
 
@@ -127,6 +133,8 @@ flowchart LR
 
 Legend: as in section 1 ([conventions.md](conventions.md#1-implementation-status-legend)).
 
+<!-- diagram:start AD-0012 sha256:7e878d0faa3bd186 -->
+<!-- generated copy of AD-0012 from diagrams/system-architecture_system-architecture_inside-the-web-app.md: edit the source, not this copy -->
 ```mermaid
 flowchart TB
   %% diagram-type: architecture
@@ -161,6 +169,7 @@ flowchart TB
   class PAGE,OV,MAP,DASH,R1,R2,R3,POOL,DB unverified
   class OFM external
 ```
+<!-- diagram:end -->
 
 - `/summary` exists and works, but no component calls it. `grep` for
   `api/infrastructure` in `web/src/components` finds only `features` and `stats`.
@@ -178,6 +187,8 @@ flowchart TB
 
 What happens when you drag the map and let go.
 
+<!-- diagram:start AD-0013 sha256:12c7eed790707fe5 -->
+<!-- generated copy of AD-0013 from diagrams/system-architecture_sequence_one-map-pan.md: edit the source, not this copy -->
 ```mermaid
 sequenceDiagram
   %% diagram-type: sequence
@@ -210,6 +221,7 @@ sequenceDiagram
   M->>OV: onViewportChange(counts), only if all 3 layers succeeded
   OV->>D: re-render with viewport counts
 ```
+<!-- diagram:end -->
 
 Where each step lives in the code:
 
@@ -257,6 +269,8 @@ boxes exist today. Every planned part depends on decisions that are still open
 
 Legend: as in section 1 ([conventions.md](conventions.md#1-implementation-status-legend)). The hexagon is an open question, not a component.
 
+<!-- diagram:start AD-0014 sha256:62de7b07c843f9df -->
+<!-- generated copy of AD-0014 from diagrams/system-architecture_system-architecture_target-state.md: edit the source, not this copy -->
 ```mermaid
 flowchart TB
   %% diagram-type: architecture
@@ -313,6 +327,7 @@ flowchart TB
   class R1,R2,R3 unverified
   class A1,A2,S1,S2,S3,S4,S5,GEN,ANA,RULES,API,UI planned
 ```
+<!-- diagram:end -->
 
 ### The three provenance classes
 
