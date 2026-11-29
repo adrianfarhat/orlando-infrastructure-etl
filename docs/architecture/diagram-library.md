@@ -4,11 +4,12 @@
 > stable IDs and stage M0 (PR A), Place Diagram, Make New and Edit Diagram (PR B1),
 > source-change refresh and conflict review (PR B2a), closed-document updates as
 > recoverable transactions (PR B2b-1), registry moves (PR B2b-2a), the Feature Designer
-> rename integration (PR B2b-2b), the T-98 blank-line placeholder, and the M1 extraction,
-> generated-copy and verification tooling (M1-0). Not yet done: the extraction itself
-> (M1, one document at a time; section 12.2; no diagram is migrated yet), draw.io
-> (`drawio-svg`, section 10 and 11; E10, E13), and Extract to diagram source for
-> features (section 7.7). Sections that describe something not built say "planned".
+> rename integration (PR B2b-2b), the T-98 blank-line placeholder, the M1 extraction,
+> generated-copy and verification tooling (M1-0), and draw.io visual diagrams
+> (`drawio-svg`: the tooling, PR C1, and Feature Designer, PR C2; sections 4, 6.6, 10
+> and 11; E10, E13). Not yet done: the extraction itself
+> (M1, one document at a time; section 12.2; no diagram is migrated yet), and Extract to
+> diagram source for features (section 7.7). Sections that describe something not built say "planned".
 > These statements name what exists; verification evidence is in the
 > [Evidence log](../agents/task-board.md#evidence-log), not here (see the
 > [implementation-status legend](conventions.md#1-implementation-status-legend)).
@@ -67,25 +68,27 @@ section does not change with each M1 document.
 |---|---|---|
 | `docs/architecture/` (conventions.md 1, database-schema.md 3, etl-workflow.md 5, system-architecture.md 5) | 14 | registered as `AD-0001` to `AD-0014` (stage M0), each with its former catalog ID as an alias; `mermaid-embedded` until its document is extracted (M1), then `mermaid-md` with a standalone source in `docs/architecture/diagrams/` and a generated copy in the document |
 | `docs/agents/development-status.md` | 7 | embedded Mermaid (planning, not in the library, U2) |
-| `designs/templates/` | 2 | examples in templates (not diagrams) |
-| Feature-owned sources (`diagrams/` folders under `designs/features/`) | none committed | `mermaid-md`, created with `new diagram` (Make New Diagram) |
+| `designs/templates/` | 2 | examples in templates (not diagrams); plus `visual-diagram.drawio.svg`, the starter file of a new visual diagram |
+| Feature-owned sources (`diagrams/` folders under `designs/features/`) | none committed | `mermaid-md` or `drawio-svg`, created with `new diagram` (Make New Diagram) |
 
 - **The registry** `designs/diagrams/registry.yml` exists and holds the 14 architecture
-  entries. Formats accepted today: `mermaid-md` and `mermaid-embedded`; `drawio-svg`,
+  entries. Formats accepted today: `mermaid-md`, `mermaid-embedded` and `drawio-svg`;
   `mermaid-mmd` and `dbml` are known and refused (section 4).
 - **Commands built** (section 3.2): `new diagram`, `registry adopt`,
   `registry adopt-architecture` (M0), `registry relink`, `registry retire`,
   `registry unlock`, `registry move`, `registry adopt-moves`, `registry move-back`,
   `registry extract` (with `--revert`), `architecture snapshot|copy|verify`, `resolve`,
-  `reconcile`, `refresh-blocks`, `transaction …`, `index` and `check`, and the read-only
-  Feature Designer JSON interface.
-- **Feature Designer** (PR B1–B2b-2b): Place Diagram (Add Existing, Make New), Edit
-  Diagram, rendering from the resolved source, conflict review, refresh of open
-  documents, Update Closed Documents, Resolve Interrupted Update, and the Explorer rename
-  prompt (section 7.5).
-- Not present today: `docs/architecture/diagrams/` (created by the first M1 document),
-  any `.drawio.svg` file, `designs/templates/visual-diagram.drawio.svg` and a repository
-  `.gitattributes` (all planned with draw.io).
+  `reconcile`, `refresh-blocks`, `transaction …`, `drawio-diff`, `setup-git-diff`,
+  `index` and `check`, and the read-only Feature Designer JSON interface.
+- **Feature Designer** (PR B1–B2b-2b, draw.io C2): Place Diagram (Add Existing, Make New,
+  in either format), Edit Diagram (draw.io for a visual diagram), rendering from the
+  resolved source, conflict review, refresh of open documents, Update Closed Documents,
+  Resolve Interrupted Update, the Explorer rename prompt (section 7.5) and Retire
+  (section 7.6).
+- **Git:** a repository `.gitattributes` with the one rule `*.drawio.svg diff=drawio -merge`
+  (section 11).
+- Not present today: `docs/architecture/diagrams/` (created by the first M1 document) and
+  any committed `.drawio.svg` diagram.
 
 ## 3. Owners, IDs and the registry
 
@@ -109,8 +112,12 @@ format, category, title, path and lifecycle. It never holds diagram content. It 
 written only by `python -m tools.design` commands, each under the registry lock with
 compare-and-swap (section 8.1):
 
-- `new diagram`, `registry adopt`, `registry adopt-architecture` (M0), `registry relink`,
-  `registry retire`;
+- `new diagram` (`--format mermaid-md|drawio-svg`), `registry adopt`,
+  `registry adopt-architecture` (M0), `registry relink`, `registry retire`. Adopting a
+  `.drawio.svg` needs `--title` (a draw.io file holds no title), and `--feature` when the
+  file has no ID yet: the tooling then writes a new, never-used ID into its root cell,
+  its only write to a draw.io file besides `new diagram`. A file with unsafe SVG content
+  or an E10 problem is not adopted;
 - `registry move` and `registry adopt-moves` (PR B2b-2a; `adopt-moves --sha256` binds the
   checksum taken before a rename, PR B2b-2b), through a recorded move transaction and its
   recovery (`transaction complete|undo`; section 7.5). `registry move-back` (PR B2b-2b)
@@ -139,7 +146,7 @@ diagrams:
     status: active                  # active | retired
     created: 2026-11-22
     created_from: null              # or {diagram: <ID>, commit: <hash>, via: <method>}
-  - diagram_id: FD-0001-D1          # planned format (draw.io, not accepted yet; section 4)
+  - diagram_id: FD-0001-D1          # a visual diagram (draw.io; section 4)
     title: One map pan
     owner: {kind: feature, ref: FD-0001}
     format: drawio-svg
@@ -176,18 +183,19 @@ One table in the tooling drives validation, resolution, rendering and the editor
 | `format` | Extension | Kind | Editor | Rendering in Markdown | In-file identity |
 |---|---|---|---|---|---|
 | `mermaid-md` | `.md` | code | text editor, at the Mermaid block | Mermaid copy (T-96) | front matter: `diagram_id`, `title`, and `feature_id` (feature-owned) or `owner_document` (document-owned) (U10) |
-| `drawio-svg` | `.drawio.svg` | visual, **not accepted yet** (planned, draw.io) | draw.io (pinned, section 10) | image link | root-cell properties: `fd_diagram_id`, and `fd_feature_id` (feature-owned) or `fd_owner_document` (document-owned) (U10) |
+| `drawio-svg` | `.drawio.svg` | visual (accepted) | draw.io (pinned, section 10) | image link | root-cell properties of the first page's root cell (the one cell without a parent): `fd_diagram_id`, and `fd_feature_id` (feature-owned) or `fd_owner_document` (document-owned) (U10) |
 | `mermaid-embedded` | none (a block inside a document) | code, **transitional** (accepted) | text editor, at the block in the owning document | the document itself | located by owner document + heading anchor + ordinal (renamed headings: U11) |
 | `mermaid-mmd` | `.mmd` | code, **reserved** | not accepted yet | Mermaid copy | `%% diagram_id:` lines |
 | `dbml` | `.dbml` | code, **reserved** | not accepted yet | to be designed | to be designed |
 
 - **`mermaid-md`**: a standalone `.md` source document with front matter and exactly one
   Mermaid block (today's diagram file format, unchanged).
-- **`drawio-svg`** (planned; the registry refuses it until the draw.io work is merged):
-  one diagram per file and **exactly one page**, because the saved
+- **`drawio-svg`** (accepted, PR C1): only for a `.drawio.svg` path in an approved
+  folder. One diagram per file and **exactly one page**, because the saved
   image shows whichever page was active when saving. The ID is stored as a property on
-  the diagram's root cell (for a feature-owned diagram
-  `<UserObject id="0" fd_diagram_id fd_feature_id>`), visible in
+  the diagram's root cell, the one cell without a parent on the first page (for a
+  feature-owned diagram `<UserObject id="0" fd_diagram_id fd_feature_id>`); the
+  `<mxfile>` attribute and the SVG image part are never read for identity. It is visible in
   draw.io's Edit Data; this was the only placement tested that survived repeated draw.io
   saves (an attribute in the SVG image part is lost on the first save; an attribute on
   `<mxfile>` survives but is undocumented and is not relied on). New files are created
@@ -244,11 +252,11 @@ designs/
   index/
     diagram-index.md                   generated from the registry
   templates/
-    visual-diagram.drawio.svg          Make New Diagram's starter file (visual) (planned, draw.io)
+    visual-diagram.drawio.svg          Make New Diagram's starter file (visual)
     diagram.md                         unchanged (Mermaid)
 docs/architecture/
   diagrams/                            sources owned by documents (technical-lead)
-.gitattributes                         *.drawio.svg diff=drawio -merge (planned, draw.io)
+.gitattributes                         *.drawio.svg diff=drawio -merge
 ```
 
 - **Sources stay in their approved directories (U12):** document-owned sources in
@@ -299,8 +307,9 @@ docs/architecture/
   U13 (section 6.5).
 - Former catalog IDs in existing markers keep resolving through aliases; markers are
   not rewritten to the new ID automatically (U4).
-- Hand-written image links to a `*.drawio.svg` outside a diagram block (under
-  `designs/`) are reported (E13), because a bare path cannot follow a move.
+- Hand-written images of a `*.drawio.svg` outside a diagram block (Markdown images and
+  `<img src>` in hand-written Markdown under `designs/`; plain links are not reported)
+  are reported (E13), because a bare path cannot follow a move.
 
 ### 6.2 Resolving an ID to a path
 
@@ -481,7 +490,7 @@ Nothing is overwritten on the assumption that it is a stale copy.
 | Where | Content between the markers |
 |---|---|
 | Feature documents, `mermaid-md` | Caption (title linked to the source, ID, "generated copy; edit the source") plus the Mermaid copy, with each blank source line written as the comment line `%% (blank line)` (T-98) |
-| Feature documents, `drawio-svg` (planned) | Caption plus `![<title>](<relative path>)`; stale only when the title or path changes, never when content changes |
+| Feature documents, `drawio-svg` | Caption (title linked to the source, ID, "generated image link; edit the diagram in draw.io, not this block") plus `![<title>](<relative path>)`, as one Markdown paragraph (the block has no blank line); stale only when the title or path changes (E14 for a stale image path), never when content changes. Apply to source is refused for visual diagrams; Discard manual change works |
 | Architecture documents (from stage M1) | The Mermaid copy only, with an HTML comment naming the ID and source, so the rendered page is unchanged (U3). No caption. Written verbatim (U14): blank lines stay blank |
 
 - **Feature documents** keep the T-96 rule that each blank source line is written as a
@@ -524,7 +533,9 @@ Nothing is overwritten on the assumption that it is a stale copy.
   offers Discard manual change and Apply to source (U13, section 6.5).
 - Visual images are shown through webview URIs with `?v=<mtime>`; `designs/` is added
   to the webview's local resource roots (read-only). The content security policy is
-  unchanged, and SVG is shown only through `<img>`.
+  unchanged, and SVG is shown only through `<img>`. Instead of the image, a placeholder
+  says why when the source is missing (E7), not a valid one-page draw.io diagram (E10) or
+  has unsafe SVG content (section 9).
 
 ```text
 +--------------------------------------------------- [Edit Diagram] -+
@@ -575,8 +586,7 @@ Nothing is overwritten on the assumption that it is a stale copy.
 ### 7.4 Saving a source (sync)
 
 A debounced file watcher covers the registered `mermaid-md` sources (Markdown under
-`designs/` and `docs/architecture/`) and `registry.yml`; `designs/**/*.drawio.svg` is
-added with draw.io (planned).
+`designs/` and `docs/architecture/`), `designs/**/*.drawio.svg` and `registry.yml`.
 
 | Event | Feature Designer | Markdown written? |
 |---|---|---|
@@ -603,9 +613,11 @@ added with draw.io (planned).
 - **Two layers** (section 6.3). The commands below change only the identity layer: the
   source files and the registry. Generated captions, links and the diagram index follow
   afterwards and are never part of a move record.
-- **Scope.** Moves cover registered, active `mermaid-md` sources owned by features
-  (G12). The validation and the records are format-neutral, so `drawio-svg` can join
-  with the draw.io work. Decisions G1 to G12 are recorded in
+- **Scope.** Moves cover registered, active `mermaid-md` and `drawio-svg` sources owned
+  by features (G12; draw.io C1). The validation and the records are format-neutral; a
+  case-only rename of a visual source goes through the intermediate
+  `.<ID>.move.drawio.svg`, and adopting an observed rename checks that the destination
+  is a readable one-page diagram. Decisions G1 to G12 are recorded in
   [DECISIONS.md](../../designs/DECISIONS.md).
 
 **Commands.** `registry relink` exists unchanged. `registry move` and
@@ -644,7 +656,8 @@ problem refuses the whole batch, and nothing is changed.
   creates an alias, because aliases are former IDs (U4).
 - **Identity and content at the destination are validated** before a rename is
   adopted. The file must hold the ID and the owner the registry records (E3
-  otherwise), and must be a well-formed `mermaid-md` source. When the caller knows the
+  otherwise), and must be a well-formed source (`mermaid-md`, or a readable one-page
+  `drawio-svg`). When the caller knows the
   bytes from before the rename (as Feature Designer does, PR B2b-2b), their SHA-256 must also
   match. For `registry move`, each source must still have the bytes it was planned
   with.
@@ -715,7 +728,7 @@ they share with the B2b-1 `refresh-blocks` updates:
   writing its existing version 1 records, unchanged. Both versions are read and
   recovered independently.
 - **Write sets.** Each tool has a narrowly scoped write set. `registry-move` may touch
-  only feature-owned sources under `designs/features/**/diagrams/` and
+  only feature-owned sources (`.md` or `.drawio.svg`) under `designs/features/**/diagrams/` and
   `designs/diagrams/registry.yml`. `refresh-blocks` is unchanged and may touch feature
   documents only. Neither may write under `docs/architecture/` (section 5.2).
 - **Version 1 records** (B2b-1) stay readable and recoverable, with their semantics
@@ -818,10 +831,15 @@ for moves. Feature Designer shows a notice for such a rename instead of a prompt
 
 ### 7.6 Retire
 
-- `registry retire <ID>` first lists every reference: diagram blocks, hand-written
-  image links and `created_from` links.
-- It requires explicit confirmation (`--confirm` on the command line; planned: a modal
-  listing the references in Feature Designer).
+- `registry retire <ID>` first lists every reference: diagram blocks, `created_from`
+  links and, for a visual diagram, hand-written image links (E13).
+- It requires explicit confirmation: `--confirm` on the command line; in Feature
+  Designer (draw.io C2), **Retire…** on a block or the command **Retire Diagram…** shows
+  the references in a modal, also naming open documents with unsaved changes, lists them
+  again just before retiring (and asks again if they changed), and retires only through
+  `registry retire --confirm`. It works for both formats. Architecture (document-owned)
+  diagrams are refused there with a message: they are retired only through
+  technical-lead's documentation workflow.
 - It then sets `status: retired` and `retired: <date>`. Deleting the file is a separate,
   optional step.
 - Remaining references render a retired-diagram notice and are reported (E11). The ID is
@@ -853,7 +871,8 @@ exist (T-97 Q4), `check` reports embedded diagrams in features as advisory.
 2. **Read and validate the registry and remember its SHA-256.** Refuse if the registry
    has problems.
 3. **Allocate the ID** with the never-reuse allocator, now also counting registry IDs
-   and aliases (and, with draw.io, decoded draw.io IDs; planned).
+   and aliases, and the decoded root-cell IDs of draw.io files in the working tree and
+   in the committed history (read with `--no-textconv`).
 4. **Create the source exclusively.** Write a temporary file in the same folder, then
    link it to the final name with an operation that fails if the name exists. The file
    appears whole or not at all and is never overwritten.
@@ -915,20 +934,22 @@ unchanged from T-97 Phase 1 (decision 4 in [DECISIONS.md](../../designs/DECISION
 |---|---|---|
 | E1 | ID or alias referenced, found nowhere | `AD-0099 is not in the registry as an ID or an alias` (before M0: "or the architecture catalog"), plus "did you mean" |
 | E2 | Same ID, or same alias, twice in the registry | `FD-0001-D3 is registered twice (lines 12 and 31)` / `system-architecture/3-one-map-pan-step-by-step is an alias of two entries (lines …)` |
-| E3 | The registered file's in-file identity differs | `…x.drawio.svg holds FD-0001-D4 but the registry maps FD-0001-D3 to it` |
-| E4 | Unregistered source (a Mermaid `.md` source today; a visual file with draw.io) whose ID belongs to another, registered path | `…copy.md is a copy of FD-0001-D3 (…original): create diagrams with python -m tools.design new diagram` |
-| E5 | Unregistered source (a Mermaid `.md` source today; a visual file with draw.io) with an unknown, invalid or no registered ID | `…x.md: FD-0001-D9 is not registered: run registry adopt … --category <category>` |
+| E3 | The registered file's in-file identity differs (front matter, or a draw.io file's root cell) | `…x.drawio.svg holds FD-0001-D4 but the registry maps FD-0001-D3 to it` |
+| E4 | Unregistered source (a Mermaid `.md` or a `.drawio.svg` source) whose ID belongs to another, registered path | `…copy.md is a copy of FD-0001-D3 (…original): create diagrams with python -m tools.design new diagram` |
+| E5 | Unregistered source (a Mermaid `.md` or a `.drawio.svg` source) with an unknown, invalid or no registered ID | `…x.md: FD-0001-D9 is not registered: run registry adopt … --category <category>` / a `.drawio.svg` without an ID: `… run registry adopt … --category <category> --title <title> --feature <FD-nnnn>` |
 | E6 | Registered path missing, file found elsewhere; also the batch form, and the ID found at several unregistered paths (ambiguous: all candidates are listed, and nothing is adopted). For a document-owned source, the fix is technical-lead's documentation workflow (G5) | `AD-0013 moved to …: run registry relink AD-0013 …` / `FD-0001-D3 moved to …: run registry relink …; to update the registry for every moved feature-owned source at once, run registry adopt-moves (or --from … --to … for this one)` / `FD-0001-D3 is at 2 unregistered paths (…, …): nothing is guessed; relink it explicitly` |
 | E7 | Registered path missing, not found (for `mermaid-embedded`: the block is not found at its owner document, heading and ordinal, for example after a heading rename; U11) | `FD-0001-D3's source … does not exist` / `AD-0013: no diagram at system-architecture.md#<anchor> (block 1); candidate: line …; run registry relink AD-0013 …` |
 | E8 | An ID and an alias collide (for example a former catalog ID issued or registered as an ID) | `… is both a registry ID and an alias of AD-0010` |
 | E9 | Owner does not exist, or the ID prefix does not match the owner kind | `FD-0002-D1 is owned by FD-0001 in the registry: the ID prefix must be the owner's` / `AD-0003 is owned by a feature: AD- IDs belong to document owners` |
-| E10 (planned, draw.io) | Visual file has more than one page, no decodable graph, or a transparent background | a specific message for each |
+| E10 | Visual file has more than one page, no decodable graph (also: not an SVG, too large, nested too deeply, an invalid graph), or a transparent, `none` or missing background; any other opaque background is accepted | a specific message for each, for example `… has a transparent background: in draw.io choose Format (nothing selected) → Background → white …` |
 | E11 | Reference to a retired diagram | `FD-0001-D3 was retired on …` |
 | E12 | Lock held, or registry changed during a command | `another diagram command is running` / `the registry changed while creating …; nothing was written` (a leftover lock is removed only with `registry unlock --confirm`, section 8.1) |
-| E13 (planned, draw.io) | Hand-written image link to a `.drawio.svg` outside a diagram block | `…md line 40 links …x.drawio.svg directly: use a diagram block (FD-0001-D3) so the reference survives moves` |
-| E14 | A generated path in a block no longer matches the registry | `stale image path in the FD-0001-D3 block of …md: expected …; run index or Refresh` |
+| E13 | Hand-written image of a `.drawio.svg` (a Markdown image or `<img src>`) in hand-written Markdown under `designs/`, outside a diagram block; plain links are not reported | `…md line 40 links …x.drawio.svg directly: use a diagram block (FD-0001-D3) so the reference survives moves` |
+| E14 | A generated path in a block no longer matches the registry (for a visual diagram: its image path) | `stale image path in the FD-0001-D3 block of …md: expected …; run index or Refresh` |
 | E15 | Generated content changed by hand (U13): case 2, the block differs from its fingerprint and the source is unchanged; or case 3, the block and the source have both changed; or a block without a fingerprint that differs from what its source generates now ("generated before fingerprints") | Case 2: `…md line 52: the AD-0013 block was edited by hand (n lines changed: …); the source is unchanged; not refreshed. Choose Discard manual change or Apply to source` / Case 3: `…md line 52: the AD-0013 block was edited by hand and its source has also changed since the block was generated; not refreshed. Review both diffs, then choose Discard manual change or Apply to source` |
 | E16 | An unresolved or unreadable transaction record: an interrupted `refresh-blocks` update of closed documents (PR B2b-1), or an interrupted move record, with each rename's state (PR B2b-2a; move-back records, PR B2b-2b; section 7.5) | `an update of closed documents was interrupted (committing) and holds 2 document(s): …; nothing is written to those documents until it is resolved: run python -m tools.design transaction status` / `a registry move was interrupted (committing) and holds FD-0001-D3 (… -> …): no registry change and no refresh of generated text until it is resolved: run python -m tools.design transaction status` |
+| (no code) unsafe SVG | A `.drawio.svg` with active SVG content: script and other active elements (`iframe`, `object`, `embed`, form controls, `base`, `meta`, `link`), `on*` attributes, `javascript:`/`vbscript:` URLs, external `href`/`src`-like references other than a fragment or a `data:image/`, CSS `url()` other than those, `@import` or `<?xml-stylesheet?>`, also inside `foreignObject`. Reported, never removed; `registry adopt` refuses the file, and Feature Designer shows a placeholder instead of the image and does not open it | `…x.drawio.svg: unsafe SVG content: …; the file is not changed by the tooling: remove it in draw.io or by hand` |
+| (no code) outside the approved folders | A `.drawio.svg` under `designs/` outside a `diagrams/` folder under `designs/features/` | `…: a visual diagram outside the approved folders: feature-owned sources belong in a diagrams/ folder …` |
 
 **M1 reports** (M1-0). `check` also reports these states of the architecture extraction;
 none of them suggests `index` or `reconcile` as the fix for an architecture copy, since
@@ -953,17 +974,24 @@ migrated losslessly instead (only the marker gains its fingerprint).
 
 - **Reviewed version.** `hediet.vscode-drawio` **1.19.261106065**, VSIX SHA-256
   `740eb40aa35478782154a8aac9c41f2f5872d9ef473f9c2749ae9b212556d397`.
-- **Development profile and automated tests** use exactly that version, fetched and
-  hash-verified by a toolchain script, with auto-update off.
+- **Development profile and automated tests** use exactly that version, installed by
+  the toolchain: `tools/feature-designer/toolchain/bootstrap.py --drawio` (which runs
+  `toolchain/drawio.py`) takes the VSIX from a given file or downloads it, refuses it
+  unless its SHA-256 matches (the reviewed VSIX is gzip-wrapped, as the Marketplace
+  delivers it, and the hash is of the wrapped file), checks every archive entry and the
+  manifest, and installs it into the isolated profile only. In that profile's user
+  settings it sets `"hediet.vscode-drawio.offline": true` and turns extension auto-update
+  and update checks off. It refuses folders of a normal VS Code installation.
 - **Installation scope.** draw.io is installed only in the isolated Feature Designer
   development profile until the hands-on test of the whole workflow passes. Installing
   it in a normal VS Code profile is a later, separate request.
-- **Other versions in normal use** get a compatibility warning, not a permanent refusal:
-  "Reviewed with 1.19.261106065; you have X. Layout and metadata preservation were
+- **Other versions in normal use** get a compatibility warning, not a permanent refusal
+  (V4): "Reviewed with 1.19.261106065; you have X. Layout and metadata preservation were
   verified only for the reviewed version." with Open anyway / Cancel, shown once per
   session and version.
-- **Missing extension.** Feature Designer explains how to install it and opens nothing
-  else.
+- **Missing extension.** Feature Designer says that draw.io is not installed in this
+  profile, gives the `bootstrap.py --drawio` command for the isolated profile, says that
+  installing it in a normal profile is a separate decision, and opens nothing else.
 - **Online mode is refused (R1).** If `hediet.vscode-drawio.offline` is not `true`,
   Edit Diagram and Make New do not open draw.io. The message explains that online mode
   loads the editor from diagrams.net and gives the exact fix: set
@@ -973,8 +1001,15 @@ migrated losslessly instead (only the marker gains its fingerprint).
   ```
 
   in the user settings of the profile (Settings → search "drawio offline" → tick
-  "Offline"). Make New still creates the diagram file; only opening is refused.
-- **Never installs or upgrades the extension.** Feature Designer only reads its version.
+  "Offline"). The message has an **Open Settings** button, which only opens the Settings
+  editor at that setting; Feature Designer never writes a setting. Make New still
+  creates the diagram file; only opening is refused.
+- **Never installs, upgrades or configures the extension.** Feature Designer only reads
+  its version and the offline setting.
+- **Network.** In the real-editor verification the draw.io webview made no non-local
+  request. The VS Code 1.146.0 workbench itself made one Marketplace `extensionquery`
+  request (also with recommendations and experiments switched off); it comes from
+  VS Code, not from draw.io, and is outside R1. It is recorded in the evidence.
 
 ## 11. Diffs, merges and `.gitattributes`
 
@@ -985,10 +1020,14 @@ migrated losslessly instead (only the marker gains its fingerprint).
   ```
 
 - **Diff helper**: `python -m tools.design drawio-diff <file>` is the textconv command
-  (stable, pretty-printed graph; editor noise dropped). In a test it turned an
-  unreadable 13-line diff into the two real changes.
-  `python -m tools.design setup-git-diff` writes the local `diff.drawio.textconv`
-  setting; it runs only when the user runs it, and without it Git shows its normal diff.
+  (stable, pretty-printed graph with attributes sorted; editor noise dropped: `host`,
+  `agent`, `modified`, `etag`, `version`, `type`, `compressed` and `pages` on `<mxfile>`,
+  `dx` and `dy` on the graph model, and whether a page is compressed). In a test it
+  turned an unreadable 13-line diff into the two real changes.
+  `python -m tools.design setup-git-diff` shows, then writes, only the local
+  `git config --local diff.drawio.textconv` setting, idempotently; a different existing
+  value is replaced only with `--replace`, and `--dry-run` only shows what would be
+  written. It runs only when the user runs it, and without it Git shows its normal diff.
   The ID allocator keeps reading history with `--no-textconv`.
 - **Measured merge behaviour** (scratch repository, real draw.io files, both branches
   editing one diagram):
@@ -1141,7 +1180,7 @@ M1 (Q1): they are used instead of names made with `slugify(title)`, and
 
 - **T-97 Phase 1**: feature diagram IDs, ownership checks and the allocator stay. The
   allocator also reads registry list lines (`- diagram_id:`) and aliases, and learns
-  `AD-` IDs (decoded draw.io root IDs: planned, with draw.io). Existing fixtures
+  `AD-` IDs and decoded draw.io root-cell IDs. Existing fixtures
   allocate the same IDs.
 - **T-96**: markers keep working with catalog IDs (now aliases) and accept new IDs.
   Mermaid copies in feature documents change only when what their source generates
@@ -1167,8 +1206,9 @@ M1 (Q1): they are used instead of names made with `slugify(title)`, and
   architecture diagrams to draw.io are not part of this design.
 - **Change impact (T-83)**: `designs/diagrams/**` is covered by the `designs` component
   and `docs/architecture/diagrams/` by `architecture-docs` in
-  `registry/components.yml`; no change was needed. `.gitattributes` and the draw.io
-  toolchain script are to be registered with the draw.io work.
+  `registry/components.yml`; no change was needed. `.gitattributes` is registered (the
+  `repo-tooling` component), and the draw.io toolchain script is covered by the
+  `feature-designer` component (`tools/feature-designer/**`).
 
 ## 14. Decisions U1–U14 (approved 2026-11-22)
 
