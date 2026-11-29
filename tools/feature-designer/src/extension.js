@@ -36,8 +36,8 @@ let ren = null;
 const webviewRules = require("./webview");       // the CSP and resource roots (pure; test/unit/webview.test.js)
 const drawio = require("./drawio");              // T-97 lane C2: visual diagrams (draw.io) — routing, R1, V4, images, Retire
 const versionWarnings = new drawio.VersionWarnings();
-const visualCache = new Map();                   // "<root>|<path>|<mtime>|<size>" -> the `drawio` answer (validation of a file)
-let drawioOp = true;                             // false once the tooling says it has no `drawio` operation (then: resolve only)
+// the `drawio` answers per revision of the file and of the registry (only successful answers; drawio.InfoCache)
+const visualCache = new drawio.InfoCache({ ask: (...a) => ask(...a), stat: (p) => fs.statSync(p), log: (m) => log(m) });
 
 const log = (s) => output && output.appendLine(`${new Date().toISOString()} ${s}`);
 
@@ -124,24 +124,9 @@ async function confirmOtherEditors(document, action) {
 }
 
 /** A visual source's validation (the designer `drawio` operation; read only), or null when the tooling has no such
- *  operation (then only `resolve` is checked). Cached per file revision. */
-async function drawioInfo(root, rel, prompt = true) {
-  if (!drawioOp) return null;
-  let st;
-  try { st = fs.statSync(path.join(root, ...rel.split("/"))); } catch { st = null; }
-  const key = `${root}|${rel}|${st ? `${st.mtimeMs}|${st.size}` : "missing"}`;
-  if (visualCache.has(key)) return visualCache.get(key);
-  let info;
-  try { info = await ask(root, "drawio", { diagram_id: rel }, prompt); }
-  catch (err) {
-    if (/unknown op/.test(String(err.message))) { drawioOp = false; log("[drawio] the design tooling has no `drawio` operation; files are checked by resolve only"); return null; }
-    if (err.refused) info = { exists: st !== null, problem: String(err.message), valid: false };
-    else throw err;
-  }
-  if (visualCache.size > 200) visualCache.delete(visualCache.keys().next().value);
-  visualCache.set(key, info);
-  return info;
-}
+ *  operation (then only `resolve` is checked). Cached per revision of the file and of the registry; refusals are never
+ *  cached (drawio.InfoCache). */
+function drawioInfo(root, rel, prompt = true) { return visualCache.get(root, rel, prompt); }
 
 /** The draw.io extension as Feature Designer sees it (it only reads the version and the effective offline setting). */
 function drawioState() {
@@ -176,10 +161,13 @@ async function drawioMayOpen() {
 async function openDrawio(root, r) {
   const rel = String(r.path || "");
   const target = path.resolve(root, ...rel.split("/"));
-  if (!target.startsWith(root + path.sep) || !drawio.isDrawioPath(rel)) throw refused(`Diagram ${r.id} cannot be opened: its source ${rel} is not a .drawio.svg in the repository`);
+  const scope = () => (!target.startsWith(root + path.sep) ? `its source ${rel} is outside the repository` : drawio.openScopeProblem(root, rel, (p) => fs.lstatSync(p)));
+  if (scope()) throw refused(`Diagram ${r.id} cannot be opened: ${scope()}. Nothing was opened.`);
   const problem = drawio.openProblem(r, await drawioInfo(root, rel));
   if (problem) throw refused(`Diagram ${r.id} cannot be opened: ${problem}. Nothing was opened.`);
   if (!(await drawioMayOpen())) return false;
+  const late = scope();                                   // checked again immediately before opening (QA 2)
+  if (late) throw refused(`Diagram ${r.id} cannot be opened: ${late}. Nothing was opened.`);
   await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(target), drawio.VIEW_TYPE,
                                        { viewColumn: vscode.ViewColumn.Beside, preview: false });
   if (r.editor === "architecture-docs")
@@ -700,9 +688,8 @@ async function decorateVisual(root, webview, blocks) {
 
 /** Unsaved open feature documents whose text holds a block for `id` (the tooling reads the files on disk). */
 function unsavedReferences(root, id) {
-  return vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === "file").map((d) => ({ d, rel: relPath(root, d.uri) }))
-    .filter(({ d, rel }) => rel.startsWith("designs/features/") && d.getText().includes(markerOf(id).trimEnd()))
-    .map(({ rel }) => `${rel} (unsaved changes: its saved file is what is listed above)`);
+  return drawio.unsavedReferenceLines(vscode.workspace.textDocuments.filter((d) => d.uri.scheme === "file")
+    .map((d) => ({ rel: relPath(root, d.uri), dirty: d.isDirty, text: d.isDirty ? d.getText() : "" })), id);
 }
 
 /** Retire (diagram library 7.6, R3): every reference is listed in a modal; only "Retire" retires it, through
@@ -710,9 +697,8 @@ function unsavedReferences(root, id) {
  *  the current one. Document-owned (architecture) diagrams are retired only through technical-lead's workflow. */
 async function retireDiagram(root, id) {
   const r = await ask(root, "resolve", { diagram_id: id });
-  if (r.owner && r.owner.kind === "document")
-    throw refused(`${r.id} is an architecture diagram: it is retired only through technical-lead's documentation workflow ` +
-                  "(python -m tools.design registry retire). Nothing was changed.");
+  const refusal = drawio.retireRefusal(r);                // architecture diagrams: technical-lead's workflow (accepted)
+  if (refusal) throw refused(refusal);
   if (r.status === "retired") { vscode.window.showInformationMessage(`${r.id} is already retired.`); return false; }
   const bridge = await bridgeFor(root);
   const opts = { python: bridge.python, root };

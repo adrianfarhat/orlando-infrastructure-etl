@@ -9,6 +9,7 @@
 // Feature Designer never installs, upgrades or configures the draw.io extension: it only reads its version
 // and the effective `hediet.vscode-drawio.offline` setting (10).
 "use strict";
+const path = require("path");
 
 const EXTENSION_ID = "hediet.vscode-drawio";
 const VIEW_TYPE = "hediet.vscode-drawio-text";        // the pinned VSIX's custom editor for *.drawio.svg (its package.json)
@@ -115,6 +116,74 @@ function inImageRoot(rel) {
     !/[\\\0:]/.test(rel) && isDrawioPath(rel);
 }
 
+// ------------------------------------------------------------------ validation cache (C2 QA 1)
+const REGISTRY = "designs/diagrams/registry.yml";
+const fileKey = (st) => (st ? `${st.mtimeMs}|${st.size}` : "missing");
+
+/** The cache key of a file's `drawio` answer: the file's revision and the registry's (identity problems depend on it). */
+function infoCacheKey(root, rel, fileStat, registryStat) {
+  return `${root}|${rel}|${fileKey(fileStat)}|registry:${fileKey(registryStat)}`;
+}
+
+/** The `drawio` answers per file revision. Only successful answers are cached: a refusal (for example the registry
+ *  lock held for a moment) is returned for this time only, so it never sticks as an "invalid" placeholder; any other
+ *  error is thrown and not cached. A tooling without the operation: null from then on (resolve only). */
+class InfoCache {
+  constructor({ ask, stat, log = () => {}, max = 200 }) { this.ask = ask; this.stat = stat; this.log = log; this.max = max; this.map = new Map(); this.noOp = false; }
+  async get(root, rel, prompt = true) {
+    if (this.noOp) return null;
+    const statOf = (r) => { try { return this.stat(path.join(root, ...r.split("/"))); } catch { return null; } };
+    const st = statOf(rel);
+    const key = infoCacheKey(root, rel, st, statOf(REGISTRY));
+    if (this.map.has(key)) return this.map.get(key);
+    let info;
+    try { info = await this.ask(root, "drawio", { diagram_id: rel }, prompt); }
+    catch (err) {
+      if (/unknown op/.test(String(err && err.message))) { this.noOp = true; this.log("[drawio] the design tooling has no `drawio` operation; files are checked by resolve only"); return null; }
+      if (err && err.refused) return { exists: st !== null, problem: String(err.message), valid: false, transient: true };   // not cached
+      throw err;
+    }
+    if (this.map.size >= this.max) this.map.delete(this.map.keys().next().value);
+    this.map.set(key, info);
+    return info;
+  }
+}
+
+/** Why a source must not be opened in draw.io because of where it is ('' when it may), checked just before opening
+ *  (C2 QA 2): the same scope as the images (under designs/, a .drawio.svg, no "..", "\", NUL or ":"), and no part of
+ *  the path below the repository may be a symbolic link or a junction (Node reports junctions as links). */
+function openScopeProblem(root, rel, lstat) {
+  if (!inImageRoot(rel)) return `its source ${rel} is not a .drawio.svg under designs/ in the repository`;
+  let here = root;
+  for (const part of rel.split("/")) {
+    here = path.join(here, part);
+    let st;
+    try { st = lstat(here); } catch { return `its source ${rel} does not exist (E7)`; }
+    if (st.isSymbolicLink()) return `its source ${rel} passes through a symbolic link or junction (${path.basename(here)}), which Feature Designer never follows`;
+  }
+  return "";
+}
+
+// ------------------------------------------------------------------ Retire (7.6) helpers
+/** Retire's refusal for a resolved diagram ('' when it may be retired here): architecture (document-owned) diagrams are
+ *  retired only through technical-lead's documentation workflow (decision accepted 2026-11-28). */
+function retireRefusal(resolved) {
+  if (resolved && resolved.owner && resolved.owner.kind === "document")
+    return `${resolved.id} is an architecture diagram: it is retired only through technical-lead's documentation workflow ` +
+           "(python -m tools.design registry retire). Nothing was changed.";
+  return "";
+}
+
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The unsaved feature documents (`docs`: {rel, dirty, text}) whose text holds a block for exactly `id` (the tooling
+ *  lists the files on disk, so these are named separately in the Retire confirmation). */
+function unsavedReferenceLines(docs, id) {
+  const marker = new RegExp(`^<!--\\s*diagram:start\\s+${escapeRe(id)}(?:\\s|-->)`, "m");
+  return (docs || []).filter((d) => d && d.dirty && typeof d.rel === "string" && d.rel.startsWith("designs/features/") && marker.test(String(d.text || "")))
+    .map((d) => `${d.rel} (unsaved changes: its saved file is what is listed above)`);
+}
+
 /** The short name of a format in lists and pickers. */
 const formatLabel = (format) => (format === FORMATS.drawio ? "draw.io" : format === "mermaid-embedded" ? "Mermaid (embedded)" : "Mermaid");
 
@@ -162,4 +231,4 @@ function parseRetireText(stdout) {
 module.exports = { EXTENSION_ID, VIEW_TYPE, PINNED_VERSION, OFFLINE_SECTION, OFFLINE_KEY, OFFLINE_SETTING, FORMATS, SETUP_COMMAND,
                    MAKE_NEW_FORMATS, MAKE_NEW_VALUES, isDrawioPath, editorFor, availability, VersionWarnings, missingMessage,
                    onlineMessage, versionMessage, openProblem, visualState, versioned, inImageRoot, referenceGroups, retireModel,
-                   parseRetireText, formatLabel };
+                   parseRetireText, formatLabel, infoCacheKey, InfoCache, openScopeProblem, retireRefusal, unsavedReferenceLines };

@@ -188,3 +188,106 @@ test("package.json contributes the Retire command and never depends on or bundle
   assert.ok(!/installExtension|workbench\.extensions\.(install|action\.install)|--install-extension/.test(src));   // never installs (10)
   assert.ok(!/getConfiguration\([^)]*drawio[^)]*\)\.update\(/.test(src));    // never changes draw.io's settings
 });
+
+// ------------------------------------------------------------------ C2 QA fix round (1-3)
+const os = require("os");
+
+test("QA 1: the validation cache key includes the registry's revision, so a registry change re-checks identity", () => {
+  const f = { mtimeMs: 10, size: 5 }, r1 = { mtimeMs: 20, size: 7 }, r2 = { mtimeMs: 21, size: 7 };
+  assert.notEqual(D.infoCacheKey("R", "designs/a.drawio.svg", f, r1), D.infoCacheKey("R", "designs/a.drawio.svg", f, r2));
+  assert.notEqual(D.infoCacheKey("R", "designs/a.drawio.svg", f, r1), D.infoCacheKey("R", "designs/a.drawio.svg", f, { ...r1, size: 8 }));
+  assert.notEqual(D.infoCacheKey("R", "designs/a.drawio.svg", f, r1), D.infoCacheKey("R", "designs/a.drawio.svg", { ...f, mtimeMs: 11 }, r1));
+  assert.equal(D.infoCacheKey("R", "x", null, null), "R|x|missing|registry:missing");
+});
+
+test("QA 1: answers are cached per file and registry revision; a registry change asks again", async () => {
+  const stats = { "designs/features/diagrams/a.drawio.svg": { mtimeMs: 1, size: 1 }, "designs/diagrams/registry.yml": { mtimeMs: 5, size: 9 } };
+  const calls = [];
+  const cache = new D.InfoCache({
+    ask: async (root, op, fields) => { calls.push([op, fields.diagram_id]); return { exists: true, valid: true, safe: true, identity_problems: calls.length > 1 ? ["E3"] : [] }; },
+    stat: (p) => { const rel = path.relative("R", p).split(path.sep).join("/"); if (!stats[rel]) throw new Error("ENOENT"); return stats[rel]; } });
+  const a = await cache.get("R", "designs/features/diagrams/a.drawio.svg");
+  const b = await cache.get("R", "designs/features/diagrams/a.drawio.svg");
+  assert.equal(calls.length, 1); assert.equal(a, b);
+  stats["designs/diagrams/registry.yml"] = { mtimeMs: 6, size: 9 };          // the registry changed (for example a relink)
+  const c = await cache.get("R", "designs/features/diagrams/a.drawio.svg");
+  assert.equal(calls.length, 2); assert.deepEqual(c.identity_problems, ["E3"]);
+});
+
+test("QA 1: a refusal is never cached (no sticky invalid placeholder); other errors are thrown and not cached", async () => {
+  let mode = "refuse", calls = 0;
+  const cache = new D.InfoCache({
+    ask: async () => { calls++; if (mode === "refuse") throw Object.assign(new Error("another diagram command is running"), { refused: true });
+                       return { exists: true, valid: true, safe: true }; },
+    stat: () => ({ mtimeMs: 1, size: 1 }) });
+  const first = await cache.get("R", "designs/a.drawio.svg");
+  assert.deepEqual([first.valid, first.transient, first.problem], [false, true, "another diagram command is running"]);
+  assert.equal(D.visualState(first), "invalid");                            // shown for this render only ...
+  mode = "ok";
+  const second = await cache.get("R", "designs/a.drawio.svg");               // ... and asked again next time
+  assert.deepEqual([calls, second.valid, D.visualState(second)], [2, true, ""]);
+  let crashes = 0;
+  const cache2 = new D.InfoCache({ ask: async () => { crashes++; throw new Error("the design tooling stopped"); }, stat: () => ({ mtimeMs: 1, size: 1 }) });
+  await assert.rejects(cache2.get("R", "designs/a.drawio.svg"), /stopped/);
+  await assert.rejects(cache2.get("R", "designs/a.drawio.svg"), /stopped/); // asked again: nothing cached
+  assert.equal(crashes, 2);
+  const none = new D.InfoCache({ ask: async () => { throw new Error("unknown op 'drawio' (library, ...)"); }, stat: () => null });
+  assert.equal(await none.get("R", "designs/a.drawio.svg"), null);
+  assert.equal(await none.get("R", "designs/a.drawio.svg"), null);           // resolve only from then on
+});
+
+test("QA 2: Edit Diagram opens only a .drawio.svg under designs/, through no link or junction", () => {
+  const plain = { isSymbolicLink: () => false }, link = { isSymbolicLink: () => true };
+  const ok = () => plain;
+  assert.equal(D.openScopeProblem("R", "designs/features/diagrams/a.drawio.svg", ok), "");
+  for (const bad of ["docs/architecture/diagrams/a.drawio.svg", "designs/../a.drawio.svg", "designs\\features\\a.drawio.svg", "designs/fea\0tures/a.drawio.svg",
+                     "designs/C:/a.drawio.svg", "designs/features/a.md", ""])
+    assert.match(D.openScopeProblem("R", bad, ok), /not a \.drawio\.svg under designs\//, JSON.stringify(bad));
+  const viaJunction = (p) => (path.basename(p) === "diagrams" ? link : plain);
+  assert.match(D.openScopeProblem("R", "designs/features/diagrams/a.drawio.svg", viaJunction), /symbolic link or junction \(diagrams\)/);
+  assert.match(D.openScopeProblem("R", "designs/features/diagrams/a.drawio.svg", (p) => (p.endsWith(".svg") ? link : plain)), /symbolic link or junction/);
+  assert.match(D.openScopeProblem("R", "designs/features/diagrams/a.drawio.svg", () => { throw new Error("ENOENT"); }), /does not exist \(E7\)/);
+  const src = fs.readFileSync(path.join(EXT, "src", "extension.js"), "utf8");
+  assert.match(src, /drawio\.openScopeProblem\(root, rel, \(p\) => fs\.lstatSync\(p\)\)/);       // the real check uses lstat
+  assert.ok(src.indexOf("const late = scope();") > 0 && src.indexOf("const late = scope();") < src.indexOf('executeCommand("vscode.openWith"'));  // and runs right before opening
+});
+
+test("QA 2: a real junction on the way to the source is refused", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fd-scope-"));
+  try {
+    const real = path.join(tmp, "elsewhere"), feats = path.join(tmp, "designs", "features");
+    fs.mkdirSync(real, { recursive: true }); fs.mkdirSync(feats, { recursive: true });
+    fs.writeFileSync(path.join(real, "a.drawio.svg"), "<svg/>");
+    fs.symlinkSync(real, path.join(feats, "diagrams"), "junction");
+    assert.match(D.openScopeProblem(tmp, "designs/features/diagrams/a.drawio.svg", fs.lstatSync), /junction \(diagrams\)/);
+    fs.mkdirSync(path.join(feats, "plain", "diagrams"), { recursive: true });
+    fs.writeFileSync(path.join(feats, "plain", "diagrams", "b.drawio.svg"), "<svg/>");
+    assert.equal(D.openScopeProblem(tmp, "designs/features/plain/diagrams/b.drawio.svg", fs.lstatSync), "");
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("QA 3: Retire refuses architecture (document-owned) diagrams and names technical-lead's workflow", () => {
+  const msg = D.retireRefusal({ id: "AD-0013", owner: { kind: "document", ref: "docs/architecture/system-architecture.md" } });
+  assert.match(msg, /^AD-0013 is an architecture diagram: it is retired only through technical-lead's documentation workflow/);
+  assert.match(msg, /Nothing was changed\.$/);
+  assert.equal(D.retireRefusal({ id: "FD-0001-D2", owner: { kind: "feature", ref: "FD-0001" } }), "");
+  assert.equal(D.retireRefusal({ id: "X", owner: null }), "");
+  assert.match(fs.readFileSync(path.join(EXT, "src", "extension.js"), "utf8"), /const refusal = drawio\.retireRefusal\(r\);[^\n]*\n\s+if \(refusal\) throw refused\(refusal\);/);
+});
+
+test("QA 3: the Retire confirmation names unsaved documents that hold a block for exactly that ID", () => {
+  const block = (id, fp = " sha256:0123456789abcdef") => `## 3. Logic\n\n<!-- diagram:start ${id}${fp} -->\ncap\n<!-- diagram:end -->\n`;
+  const docs = [
+    { rel: "designs/features/a.md", dirty: true, text: block("FD-0001-D1") },
+    { rel: "designs/features/b.md", dirty: true, text: block("FD-0001-D1", "") },          // a marker without a fingerprint
+    { rel: "designs/features/c.md", dirty: false, text: block("FD-0001-D1") },             // saved: the tooling lists it
+    { rel: "designs/features/d.md", dirty: true, text: block("FD-0001-D10") },            // another diagram: not a prefix match
+    { rel: "designs/features/e.md", dirty: true, text: "text mentioning <!-- diagram:start FD-0001-D1 --> inline" },
+    { rel: "docs/architecture/x.md", dirty: true, text: block("FD-0001-D1") },             // not a feature document
+  ];
+  assert.deepEqual(D.unsavedReferenceLines(docs, "FD-0001-D1"),
+                   ["designs/features/a.md (unsaved changes: its saved file is what is listed above)",
+                    "designs/features/b.md (unsaved changes: its saved file is what is listed above)"]);
+  assert.deepEqual(D.unsavedReferenceLines(docs, "FD-0001-D10"), ["designs/features/d.md (unsaved changes: its saved file is what is listed above)"]);
+  assert.deepEqual(D.unsavedReferenceLines([], "FD-0001-D1"), []);
+});
