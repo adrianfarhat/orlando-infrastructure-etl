@@ -6,9 +6,10 @@ sections) to **insert an existing diagram** from a searchable library. The Markd
 the only storage, and every change goes through VS Code's document editing, so undo/redo,
 unsaved changes and the other editors (text editor, Mark Sharp) keep working.
 
-Status: Phase 2 (MVP) — diagram insertion only. Tables, code blocks, refresh-on-save and an
-installable package come in later T-97 phases. It runs in **development mode**: nothing is
-installed, and your VS Code extensions and settings are not changed.
+Status: version 1.0.0, the T-97 completion release. It can be installed in your everyday VS Code
+from a locally built package ([Install for everyday use](#install-for-everyday-use)), or run in
+**development mode**, where nothing is installed and your VS Code extensions and settings are not
+changed ([Open it](#open-it-development-mode)).
 
 ## Set up (once)
 
@@ -57,6 +58,70 @@ Run it on its own with other targets, as the GUI tests do:
 `toolchain\drawio.py --vsix FILE --extensions-dir DIR --user-data-dir DIR` (add `--download` to
 allow the Marketplace). Then use `dev.py --isolated`. Feature Designer itself **never installs,
 upgrades or configures** draw.io: it only reads the installed version and the offline setting.
+
+## Install for everyday use
+
+These steps install Feature Designer 1.0.0 and the reviewed draw.io into your normal VS Code. Run them
+in PowerShell from the repository root, after [Set up (once)](#set-up-once) (`bootstrap.py` provides the
+bundled libraries the package contains). Nothing is installed by any Feature Designer command: each
+`code --install-extension` below is yours to run.
+
+1. **Build the package** (outside the repository; the command refuses a folder inside it):
+
+   ```
+   .venv\Scripts\python tools\feature-designer\toolchain\package.py --out "$env:USERPROFILE\feature-designer-release"
+   ```
+
+   It writes `feature-designer-1.0.0.vsix` and `feature-designer-1.0.0.vsix.sha256` there. The build is
+   deterministic (the same sources give the same bytes), and the package holds only the runtime files:
+   `package.json`, `README.md`, `src/`, `media/`, the three browser bundles the view loads (markdown-it,
+   DOMPurify, Mermaid) and `THIRD-PARTY-NOTICES.md`; no tests, toolchain or development dependencies.
+
+2. **Install it:**
+
+   ```
+   code --install-extension "$env:USERPROFILE\feature-designer-release\feature-designer-1.0.0.vsix"
+   ```
+
+3. **Install the pinned draw.io** (1.19.261106065) from the hash-verified VSIX, in the same way. First
+   write the verified package, from your copy of the pinned file or downloaded from the Visual Studio
+   Marketplace (either way its SHA-256 must be `740eb40a…d397`, or nothing is written):
+
+   ```
+   .venv\Scripts\python tools\feature-designer\toolchain\drawio.py --vsix "<path to drawio-1.19.261106065.vsix>" --export "$env:USERPROFILE\feature-designer-release"
+   .venv\Scripts\python tools\feature-designer\toolchain\drawio.py --download --export "$env:USERPROFILE\feature-designer-release"
+   ```
+
+   (one of the two), then:
+
+   ```
+   code --install-extension "$env:USERPROFILE\feature-designer-release\hediet.vscode-drawio-1.19.261106065.vsix"
+   ```
+
+   `--export` checks the pinned hash on the file as downloaded, then writes the plain VSIX (the
+   Marketplace sends it gzip-compressed, which `code --install-extension` does not read) with its own
+   `.sha256`. VS Code records extensions installed from a VSIX as pinned, so neither is updated
+   automatically (checked with the VS Code 1.146 command line: `"source": "vsix", "pinned": true`).
+
+4. **Keep draw.io offline** (R1). In your user settings (Ctrl+Shift+P → *Preferences: Open User
+   Settings (JSON)*) add:
+
+   ```
+   "hediet.vscode-drawio.offline": true
+   ```
+
+   It is draw.io's default, but set it explicitly: Feature Designer refuses to open draw.io when it is
+   not `true` (online mode loads the editor from diagrams.net).
+
+5. **Set the Python interpreter.** Open the repository folder, then Ctrl+Shift+P → **Feature Designer:
+   Select Python Interpreter** → choose `<repository>\.venv\Scripts\python.exe`. It is saved as the
+   machine-level setting `featureDesigner.pythonPath` (a workspace setting is ignored). On first use
+   Feature Designer also offers the `.venv` interpreter itself (**Use and Save**).
+
+Then open a feature: right-click it → **Open With…** → **Feature Designer**. Mark Sharp and the text
+editor keep working as before. To update, build again and run the same `code --install-extension`
+(add `--force` to reinstall the same version); to remove it:
+`code --uninstall-extension orlando-infrastructure.feature-designer`.
 
 ## Open it (development mode)
 
@@ -354,6 +419,21 @@ Its evidence (results JSON, screenshots, the network record, the log) is in
 `test/gui/.run/evidence-drawio/`. `FD_GUI_TOOLING` (test only) can point the fixture at design
 tooling that is not merged yet.
 
+The packaged smoke test checks the release as a user installs it: it builds the VSIX with
+`package.py`, installs it with the VS Code test build's own command line (`--install-extension`)
+into a throw-away profile together with the pinned draw.io and a copy of Mark Sharp, starts VS Code
+normally (not in extension-development mode; the test helper is packaged and installed the same way),
+and checks activation, the Mermaid and draw.io blocks, Make New draw.io, Edit Diagram and that the
+webviews make no non-local request:
+
+```
+$env:FD_DRAWIO_VSIX = "<path to drawio-1.19.261106065.vsix>"; $env:FD_GUI_PORT = "9397"
+tools\feature-designer\.toolchain\node-v26.13.0-win-x64\node tools\feature-designer\test\gui\package-smoke.js
+```
+
+`test/toolchain/test_package.py` checks the package itself (file list, manifest, exclusions,
+determinism, every file the code loads at run time).
+
 The unit tests cover edit application (identical to the Python side, CRLF, end of file,
 stale edits refused), the Python process (restart, timeout, no orphan process) and the
 interpreter rules. The GUI test runs the pinned VS Code test build with an isolated profile
@@ -372,7 +452,9 @@ pointer and keyboard input, and loads a small test-only helper extension
 - `src/drawio.js` — visual diagrams (pure rules): format routing, the draw.io checks (installed,
   R1 offline, V4 version warning), placeholders, image URIs with `?v=<mtime>`, Retire's listing.
 - `src/webview.js` — the view's content security policy and resource roots (pure; tested).
-- `toolchain/drawio.py` — installs the pinned draw.io into the isolated profile only (above).
+- `toolchain/drawio.py` — installs the pinned draw.io into the isolated profile only (above), or with
+  `--export` writes the verified VSIX for `code --install-extension`.
+- `toolchain/package.py` — builds the installable VSIX (standard library only; deterministic).
 - `src/renames.js` — renames of diagram sources (PR B2b-2b): the pre-rename snapshot, the one
   prompt per batch, the moved-sources strip row; writes only through `src/commands.js`
   (`registry adopt-moves`, `registry move-back`).

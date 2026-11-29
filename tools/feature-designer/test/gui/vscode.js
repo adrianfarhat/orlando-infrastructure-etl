@@ -98,11 +98,14 @@ function installDrawio(prof) {
                       { encoding: "utf8", env: { ...process.env, FD_DRAWIO_VSIX: "" } });
 }
 
-async function launch({ trust = false, markSharp = true, drawio = false } = {}) {
+/** `packaged` (T-97 release smoke test): no extension-development mode; `prepare(prof)` installs the packaged extensions
+ *  (and the test helper) into the fresh profile before VS Code starts. Unset: unchanged (development mode). */
+async function launch({ trust = false, markSharp = true, drawio = false, packaged = false, prepare = null } = {}) {
   const prof = profile({ trust, markSharp });
   const drawioLog = drawio ? installDrawio(prof) : "";
+  const prepared = prepare ? await prepare(prof) : null;
   fs.rmSync(CMD, { recursive: true, force: true }); fs.mkdirSync(CMD, { recursive: true });
-  const args = [WS, `--extensionDevelopmentPath=${EXT}`, `--extensionDevelopmentPath=${HELPER}`,
+  const args = [WS, ...(packaged ? [] : [`--extensionDevelopmentPath=${EXT}`, `--extensionDevelopmentPath=${HELPER}`]),
     `--user-data-dir=${prof.user}`, `--extensions-dir=${prof.exts}`, "--skip-release-notes", "--skip-welcome",
     "--disable-updates", "--new-window", `--remote-debugging-port=${PORT}`, ...(trust ? [] : ["--disable-workspace-trust"])];
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(VSCODE_|ELECTRON_|CHROME_)/i.test(k)));
@@ -119,7 +122,7 @@ async function launch({ trust = false, markSharp = true, drawio = false } = {}) 
   }
   if (!page) throw new Error("no workbench window");
   await page.waitForSelector(".monaco-workbench", { timeout: 60000 });
-  const app = { proc, browser, page, markSharp: prof.markSharpCopied, seq: 0, events: [], drawioLog, net: [] };
+  const app = { proc, browser, page, markSharp: prof.markSharpCopied, seq: 0, events: [], drawioLog, net: [], prof, prepared };
   // every request any frame of the window makes (T-97 lane C2: draw.io and Feature Designer must stay local)
   const recordRequest = (r) => { let frame = ""; try { frame = r.frame().url(); } catch { /* detached */ } app.net.push({ url: r.url(), frame, time: Date.now() }); };
   for (const ctx of browser.contexts()) ctx.on("request", recordRequest);
@@ -179,4 +182,4 @@ async function close(app) {
   }
 }
 
-module.exports = { RUN, WS, PY, fixture, launch, close, designerFrame, markSharpFrame, design, git, sleep };
+module.exports = { RUN, WS, PY, CODE, HELPER, MARK_SHARP, fixture, launch, close, designerFrame, markSharpFrame, design, git, sleep, installDrawio };

@@ -300,6 +300,34 @@ def install(vsix: str | None = None, extensions_dir: Path | None = None, user_da
     return {"extension": ext_state, "settings": settings_state, "extensions_dir": str(ext_dir), "user_data_dir": str(user_dir)}
 
 
+def export(vsix: str | None, out_dir: Path, download: bool = False, out=print) -> dict:
+    """--export DIR (T-97 release, for `code --install-extension` in a normal profile): the verified VSIX, unwrapped from
+    the Marketplace's gzip transfer encoding, written to DIR/hediet.vscode-drawio-<version>.vsix with its SHA-256. The
+    pinned hash is checked on the original bytes first; the written file is a plain VSIX (zip) that VS Code installs."""
+    data = find_vsix(vsix, download)
+    z = read_vsix(data)                                     # verifies the pinned SHA-256, unwraps with a size cap
+    check_manifest(z)
+    safe_members(z)
+    plain = data
+    if data[:2] == bytes([0x1F, 0x8B]):                    # gzip-wrapped (the Marketplace transfer encoding)
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
+            plain = g.read(MAX_VSIX + 1)
+    out_dir = Path(out_dir).resolve()
+    repo = HERE.parents[1].resolve()
+    if out_dir == repo or repo in out_dir.parents:
+        raise InstallError(f"{out_dir} is inside the repository; export the VSIX elsewhere")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"{EXTENSION_ID}-{VERSION}.vsix"
+    tmp = target.with_suffix(".vsix.part")
+    tmp.write_bytes(plain)
+    os.replace(tmp, target)
+    digest = _sha256(plain)
+    (out_dir / f"{target.name}.sha256").write_text(f"{digest}  {target.name}\n", encoding="utf-8", newline="\n")
+    out(f"verified {EXTENSION_ID} {VERSION} (pinned SHA-256 {VSIX_SHA256[:16]}… of the downloaded file) and wrote "
+        f"{target} (SHA-256 {digest}); install it with: code --install-extension \"{target}\"")
+    return {"path": str(target), "sha256": digest, "pinned_sha256": VSIX_SHA256}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--vsix", help=f"the pinned {VSIX_FILE} (default: FD_DRAWIO_VSIX, then the cached download)")
@@ -309,8 +337,13 @@ def main(argv=None) -> int:
                                                             "(default: the dev.py --isolated profile)")
     parser.add_argument("--user-data-dir", type=Path, help="the isolated profile's user data folder (default: the "
                                                            "dev.py --isolated profile)")
+    parser.add_argument("--export", type=Path, metavar="DIR", help="instead of installing: write the verified, unwrapped "
+                                                                    "VSIX to DIR (outside the repository) for `code --install-extension`")
     args = parser.parse_args(argv)
     try:
+        if args.export:
+            export(args.vsix, args.export, args.download)
+            return 0
         install(args.vsix, args.extensions_dir, args.user_data_dir, args.download)
     except InstallError as exc:
         print(f"drawio: {exc}", file=sys.stderr)

@@ -60,7 +60,12 @@ function activate(context) {
       return { active: true, value: ext.exports[fn](root()) };
     },
     async trusted() { return vscode.workspace.isTrusted; },
-    // PR B2b-2b: a rename through VS Code's workspace API, which runs the same will/did-rename participants as an
+    // T-97 release smoke test: which extensions run, from where, and whether this is extension-development mode
+    async extensions({ ids }) {
+      return { devMode: vscode.env.appName.includes("Extension Development") || !!process.env.VSCODE_DEV,
+               list: (ids || []).map((id) => { const e = vscode.extensions.getExtension(id);
+                 return e ? { id, version: e.packageJSON.version, active: e.isActive, path: e.extensionPath, kind: e.extensionKind } : { id, missing: true }; }) };
+    },    // PR B2b-2b: a rename through VS Code's workspace API, which runs the same will/did-rename participants as an
     // Explorer rename (several pairs: one batch). Resolves to whether VS Code carried it out.
     async rename({ pairs, overwrite }) {
       const e = new vscode.WorkspaceEdit();
