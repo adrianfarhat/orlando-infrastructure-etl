@@ -2,7 +2,7 @@
   "name": "feature-designer",
   "displayName": "Feature Designer",
   "description": "Formatted view of the Orlando feature specifications (designs/features) with a hover \"+\" to insert existing diagrams. Markdown stays the only storage; edits go through VS Code's document API.",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "publisher": "orlando-infrastructure",
   "private": true,
   "license": "UNLICENSED",

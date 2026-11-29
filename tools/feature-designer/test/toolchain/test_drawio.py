@@ -185,6 +185,24 @@ class DrawioToolchainTest(unittest.TestCase):
                 drawio.find_vsix(None, True, bad)
             self.assertFalse((self.tmp / "tc" / "downloads" / drawio.VSIX_FILE).exists())   # never cached
 
+    def test_export_writes_the_verified_unwrapped_vsix_outside_the_repository(self):
+        data = fake_vsix(gz=True)
+        f = self.tmp / "x.vsix"
+        f.write_bytes(data)
+        with Pinned(data):
+            r = drawio.export(str(f), self.tmp / "out", out=lambda *_: None)
+            plain = Path(r["path"]).read_bytes()
+            self.assertEqual(plain[:4], b"PK\x03\x04")                          # a plain VSIX that `code --install-extension` takes
+            self.assertEqual(plain, gzip.decompress(data))
+            self.assertEqual(Path(r["path"]).name, f"{drawio.EXTENSION_ID}-{drawio.VERSION}.vsix")
+            self.assertEqual((self.tmp / "out" / f"{Path(r['path']).name}.sha256").read_text(),
+                             f"{hashlib.sha256(plain).hexdigest()}  {Path(r['path']).name}\n")
+            with self.assertRaisesRegex(drawio.InstallError, "inside the repository"):
+                drawio.export(str(f), drawio.HERE / "out", out=lambda *_: None)
+        with self.assertRaisesRegex(drawio.InstallError, "expected 740eb40a"):  # the real pin: a tampered file is refused
+            drawio.export(str(f), self.tmp / "out2", out=lambda *_: None)
+        self.assertFalse((self.tmp / "out2").exists())
+
     @unittest.skipUnless(os.environ.get("FD_DRAWIO_VSIX"), "FD_DRAWIO_VSIX not set (the real pinned VSIX)")
     def test_real_pinned_vsix(self):
         result = drawio.install(None, self.exts, self.user, out=lambda *_: None)
