@@ -70,6 +70,30 @@ def is_drawio(path: str) -> bool:
 # --------------------------------------------------------------------------- hardened XML
 
 _DECLARATION = re.compile(r"<!\s*(DOCTYPE|ENTITY)", re.I)
+MAX_DEPTH = 400        # element nesting; draw.io output stays far below it, and every walk stays bounded
+
+
+class _TooDeep(Exception):
+    pass
+
+
+class _Builder(ET.TreeBuilder):
+    """A tree builder that stops at MAX_DEPTH: a deeply nested file is refused while it is
+    parsed (fast, bounded memory), before anything can recurse over it."""
+
+    def __init__(self):
+        super().__init__()
+        self._depth = 0
+
+    def start(self, tag, attrs):
+        self._depth += 1
+        if self._depth > MAX_DEPTH:
+            raise _TooDeep()
+        return super().start(tag, attrs)
+
+    def end(self, tag):
+        self._depth -= 1
+        return super().end(tag)
 
 
 def _refuse(*_args):
@@ -81,7 +105,7 @@ def parse_xml(text: str, what: str) -> ET.Element:
     no external resource) before parsing and, as a second layer, in the parser itself."""
     if _DECLARATION.search(text):
         raise DrawioError(f"{what} declares a DOCTYPE or an entity, which is never read (no entity expansion)")
-    parser = ET.XMLParser()
+    parser = ET.XMLParser(target=_Builder())
     expat = getattr(parser, "parser", None)          # CPython: the underlying pyexpat parser
     if expat is not None:
         expat.StartDoctypeDeclHandler = _refuse
@@ -98,6 +122,8 @@ def parse_xml(text: str, what: str) -> ET.Element:
         return parser.close()
     except DrawioError as exc:
         raise DrawioError(f"{what} {exc}") from None
+    except _TooDeep:
+        raise DrawioError(f"{what} is nested too deeply to read (more than {MAX_DEPTH} levels) (E10)") from None
     except ET.ParseError as exc:
         raise DrawioError(f"{what} is not well-formed XML ({exc})") from None
     except (ValueError, RecursionError, MemoryError) as exc:
@@ -185,15 +211,21 @@ class Drawing:
                 "safe": not self.unsafe}
 
 
-def _pages(mx: ET.Element) -> list[Page]:
+_PAGE = re.compile(r"<diagram\b(?:\s+[^\s=/>]+\s*=\s*(?:\"[^\"]*\"|'[^']*'))*\s*>(.*?)</diagram\s*>", re.S)
+
+
+def _pages(mx: ET.Element, text: str = "") -> list[Page]:
+    """The pages of a parsed <mxfile>. An uncompressed page's `model_xml` is its graph exactly as
+    written in `text` (the mxfile source), never re-serialised; '' when it cannot be located."""
+    bodies = [m.group(1) for m in _PAGE.finditer(text)]
     out = []
-    for d in mx:
-        if _local(d.tag) != "diagram":
-            continue
+    for i, d in enumerate(x for x in mx if _local(x.tag) == "diagram"):
         name, page_id = d.get("name", ""), d.get("id", "")
         models = [c for c in d if _local(c.tag) == "mxGraphModel"]
         if models:
-            out.append(Page(name, page_id, False, ET.tostring(models[0], encoding="unicode"), models[0]))
+            body = bodies[i] if len(bodies) == len([x for x in mx if _local(x.tag) == "diagram"]) else ""
+            m = re.search(r"<mxGraphModel\b.*</mxGraphModel\s*>", body, re.S)
+            out.append(Page(name, page_id, False, m.group(0) if m else "", models[0]))
             continue
         body = (d.text or "").strip()
         if not body:
@@ -287,6 +319,14 @@ _ATTR = re.compile(r"(\s+)([^\s=/>]+)(\s*=\s*)(\"([^\"]*)\"|'([^']*)')")
 def read(data: bytes, rel: str = "") -> Drawing:
     """Everything `check` needs from a .drawio.svg, without raising: `problem` is set when it
     cannot be read; `graph_problems` (E10) and `unsafe` list what is wrong with a readable one."""
+    try:
+        return _read(data, rel)
+    except (RecursionError, MemoryError) as exc:      # never a traceback (the depth cap should prevent it)
+        return Drawing(path=rel, problem=f"cannot be read ({type(exc).__name__}); its graph may be nested too "
+                                         "deeply (E10)")
+
+
+def _read(data: bytes, rel: str) -> Drawing:
     d = Drawing(path=rel)
     if len(data) > MAX_BYTES:
         d.problem = f"is larger than {MAX_BYTES} bytes, so it is not read (E10)"
@@ -315,7 +355,7 @@ def read(data: bytes, rel: str = "") -> Drawing:
         mx = parse_xml(content, "its embedded draw.io document")
         if _local(mx.tag) != "mxfile":
             raise DrawioError("its embedded document is not an <mxfile>")
-        d.pages = _pages(mx)
+        d.pages = _pages(mx, content)
     except DrawioError as exc:
         d.problem = f"{exc}; no draw.io graph can be decoded (E10)"
         d.pages = []
@@ -341,7 +381,25 @@ def read_file(root: Path, rel: str) -> Drawing:
 
 # --------------------------------------------------------------------------- safe SVG (reported, never cleaned)
 
-_JS = re.compile(r"^\s*(javascript|vbscript)\s*:", re.I)
+_JS = re.compile(r"^(javascript|vbscript)\s*:", re.I)
+_CONTROL = re.compile(r"[\x00-\x20\x7f]+")
+_CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))", re.S)
+
+
+def _url_form(value: str) -> str:
+    """A URL as a browser reads its scheme: entities are already decoded by the XML parser;
+    ASCII whitespace and control characters, which browsers strip, are removed."""
+    return _CONTROL.sub("", value or "")
+
+
+def _css_form(css: str) -> str:
+    """CSS with its escapes (`\\75rl(`, `\\@import`) resolved, so url() and @import are seen."""
+    def one(m):
+        if m.group(1):
+            n = int(m.group(1), 16)
+            return chr(n) if 0 < n <= 0x10FFFF and not 0xD800 <= n <= 0xDFFF else "\ufffd"
+        return m.group(2)
+    return _CSS_ESCAPE.sub(one, css or "")
 _URL = re.compile(r"url\(\s*(['\"]?)([^'\")]*)\1\s*\)", re.I)
 _URL_ATTRS = {"href", "src", "data", "srcset", "poster", "action", "formaction", "background", "lowsrc", "dynsrc",
               "codebase", "cite", "longdesc", "manifest", "profile", "usemap", "archive"}
@@ -352,11 +410,12 @@ _FORBIDDEN_TAGS = {"script", "iframe", "embed", "object", "frame", "frameset", "
 def _local_resource(value: str) -> bool:
     """A reference that loads nothing from outside the file: a fragment, or an embedded data:
     image (data: images are allowed; other data: types are not)."""
-    v = value.strip()
+    v = _url_form(value)
     return v.startswith("#") or bool(re.match(r"data:image/", v, re.I))
 
 
 def _css_problems(css: str, where: str) -> list[str]:
+    css = _css_form(css)
     out = []
     if re.search(r"@import\b", css, re.I):
         out.append(f"{where} uses CSS @import, which loads a style sheet from outside the file")
@@ -390,7 +449,8 @@ def unsafe_content(svg: ET.Element, text: str = "") -> list[str]:
             if name.startswith("on"):
                 out.append(f"{where} has the event handler attribute {_local(key)}")
                 continue
-            if _JS.match(value) or (name in _URL_ATTRS and re.search(r"(java|vb)script\s*:", value, re.I)):
+            if _JS.match(_url_form(value)) or (name in _URL_ATTRS and re.search(r"(java|vb)script:", _url_form(value),
+                                                                               re.I)):
                 out.append(f"{where} has a javascript: URL in {_local(key)}")
                 continue
             if name in _URL_ATTRS:
@@ -399,7 +459,7 @@ def unsafe_content(svg: ET.Element, text: str = "") -> list[str]:
                 if not _local_resource(value):
                     out.append(f"{where} loads an external resource ({_local(key)}={value[:80]!r})")
                 continue
-            if name == "style" or "url(" in value.lower():
+            if name == "style" or "url(" in _css_form(value).lower() or "\\" in value:
                 out.extend(_css_problems(value, f"{where} {_local(key)}"))
         if tag == "style":
             out.extend(_css_problems("".join(el.itertext()), f"{where} style sheet"))
@@ -807,7 +867,7 @@ def adopt(root: Path, rel: str, category: str, title: str | None, feature: str |
             raise DesignError(f"{rel} is already registered")
         original = (root / rel).read_bytes()
         d = read(original, rel)
-        bad = ([d.problem] if d.problem else []) + d.graph_problems
+        bad = ([d.problem] if d.problem else []) + d.graph_problems + [f"has unsafe SVG content: {u}" for u in d.unsafe]
         if bad:
             raise DesignError(f"{rel} {bad[0]}; it is not registered")
         rewrite = None

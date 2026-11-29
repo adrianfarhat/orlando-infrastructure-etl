@@ -135,6 +135,106 @@ class Parsing(unittest.TestCase):
         self.assertIn("no <root>", " ".join(drawio.read(svg_with(mxfile("<mxGraphModel/>"))).graph_problems))
 
 
+class QAFollowUps(unittest.TestCase):
+    """C1 QA (bbd6d76): B1 deep nesting, N1 obfuscated schemes and CSS escapes, N2 time, N3 adopt."""
+
+    @staticmethod
+    def deep_model(levels):
+        return model('<mxCell id="0"/><mxCell id="1" parent="0">' + "<a>" * levels + "</a>" * levels + "</mxCell>")
+
+    def assert_clean_problem(self, data, seconds=5.0):
+        import time
+        t0 = time.perf_counter()
+        d = drawio.read(data)
+        took = time.perf_counter() - t0
+        self.assertLess(took, seconds)
+        self.assertIn("nested too deeply to read", d.problem)
+        self.assertIn("(E10)", d.problem)
+        self.assertIn("drawio-diff", drawio.textconv(data))
+        with self.assertRaises(drawio.DrawioError):
+            drawio.set_identity(data, "FD-0001-D1", feature_id="FD-0001")
+        return d
+
+    def test_b1_deeply_nested_pages_and_svg_give_a_problem_not_a_traceback(self):
+        plain = svg_with(mxfile(self.deep_model(5000)))
+        self.assertLess(len(plain), 200_000)
+        self.assert_clean_problem(plain)
+        self.assert_clean_problem(svg_with(mxfile(self.deep_model(5000), compressed=True)))
+        deep_svg = ('<svg xmlns="http://www.w3.org/2000/svg">' + "<g>" * 200_000 + "</g>" * 200_000 + "</svg>").encode()
+        self.assert_clean_problem(deep_svg, seconds=3.0)                      # N2: was 22 s
+        self.assertEqual(drawio.read(svg_with(mxfile(self.deep_model(300)))).problem, "")   # deep but allowed
+
+    def test_b1_read_catches_recursion_and_memory_errors(self):
+        for exc in (RecursionError, MemoryError):
+            with mock.patch.object(drawio, "_read", side_effect=exc()):
+                self.assertIn(f"cannot be read ({exc.__name__})", drawio.read(TEMPLATE).problem)
+
+    def test_b1_check_and_drawio_info_report_it(self):
+        with Workspace() as ws:
+            new_feature(ws.root, "A")
+            made = drawio.new_diagram(ws.root, "FD-0001", "Flow")
+            (ws.root / made.path).write_bytes(svg_with(mxfile(self.deep_model(5000))))
+            code, out, err = cmd(ws.root, "check")
+            self.assertEqual(code, 1, err)
+            self.assertNotIn("Traceback", out + err)
+            self.assertIn("nested too deeply to read", out)
+            r, code = designer_api.handle(ws.root, {"version": 1, "op": "drawio-info", "path": made.path})
+            self.assertEqual(code, 0, r)
+            self.assertIn("nested too deeply to read", r["problem"])
+            self.assertTrue(any("nested too deeply" in p for p in r["problems"]))
+
+    def test_b1_uncompressed_pages_keep_their_source_text(self):
+        text = ('<mxGraphModel background="#ffffff"  dx="1"><root><mxCell id="0"/>'
+                '<mxCell id="1" parent="0" value="a &amp; b"/></root></mxGraphModel>')
+        d = drawio.read(svg_with(mxfile(text)))
+        self.assertEqual(d.pages[0].model_xml, text)                         # exactly as written, not re-serialised
+
+    def test_n1_obfuscated_schemes_are_reported(self):
+        illegal = drawio.read(svg_with(mxfile(model()), body='<a href="&#x01;javascript:x"><g/></a>'))
+        self.assertIn("not well-formed", illegal.problem)                   # XML forbids it: refused as unreadable
+        for href in ("jav&#x09;ascript:alert(1)", "jav&#x0A;ascript:alert(1)", "&#x20;&#x09;javascript:alert(1)",
+                     "JaVa&#x0D;Script:alert(1)", " vb&#9;script:x"):
+            with self.subTest(href=href):
+                found = drawio.read(svg_with(mxfile(model()), body=f'<a href="{href}"><g/></a>')).unsafe
+                self.assertTrue(any("javascript: URL" in u for u in found), found)
+        found = drawio.read(svg_with(mxfile(model()), body='<image href="ht&#x09;tps://example.invalid/x.png"/>')).unsafe
+        self.assertTrue(any("loads an external resource" in u for u in found), found)
+        ok = drawio.read(svg_with(mxfile(model()), body='<image href=" data:image/png;base64,iVBORw0KGgo="/>')).unsafe
+        self.assertEqual(ok, [])
+
+    def test_n1_css_escapes_are_resolved(self):
+        cases = {'<rect style="fill: \\75rl(http://example.invalid/a.svg#g)"/>': "url(http://example.invalid/a.svg#g)",
+                 '<rect style="fill: \\000075 rl(http://example.invalid/b)"/>': "url(http://example.invalid/b)",
+                 '<style>\\40 import url(https://x.invalid/c.css);</style>': "@import",
+                 '<style>@\\69mport "https://x.invalid/d.css";</style>': "@import",
+                 '<rect style="fill: u\\rl(http://example.invalid/e)"/>': "url(http://example.invalid/e)"}
+        for body, want in cases.items():
+            with self.subTest(body=body):
+                found = drawio.read(svg_with(mxfile(model()), body=body)).unsafe
+                self.assertTrue(any(want in u for u in found), found)
+        self.assertEqual(drawio.read(svg_with(mxfile(model()), body='<rect style="fill: \\75rl(#grad)"/>')).unsafe, [])
+
+    def test_n3_adopt_refuses_unsafe_files(self):
+        with Workspace() as ws:
+            new_feature(ws.root, "A")
+            folder = ws.root / "designs/features/diagrams"
+            folder.mkdir(parents=True)
+            unsafe = drawio.set_identity(TEMPLATE, "FD-0001-D3", feature_id="FD-0001").replace(
+                b"<g/></svg>", b'<g/><script>alert(1)</script></svg>')
+            for name, data, extra in (("known.drawio.svg", unsafe, []),
+                                      ("plain.drawio.svg", TEMPLATE.replace(b"<g/></svg>", b'<g onload="x()"/></svg>'),
+                                       ["--feature", "FD-0001"])):
+                (folder / name).write_bytes(data)
+                before = (ws.root / registry.REGISTRY).read_bytes()
+                code, out, err = cmd(ws.root, "registry", "adopt", f"designs/features/diagrams/{name}", "--category",
+                                     "ui", "--title", "X", *extra)
+                self.assertEqual(code, 2, out)
+                self.assertIn("has unsafe SVG content", err)
+                self.assertIn("it is not registered", err)
+                self.assertEqual((ws.root / registry.REGISTRY).read_bytes(), before)
+                self.assertEqual((folder / name).read_bytes(), data)                # never changed
+
+
 class SafeSvg(unittest.TestCase):
     def unsafe(self, body="", extra=""):
         return drawio.read(svg_with(mxfile(model()), extra=extra, body=body)).unsafe
