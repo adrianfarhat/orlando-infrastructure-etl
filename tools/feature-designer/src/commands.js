@@ -13,15 +13,29 @@ const CATEGORIES = ["system-architecture", "data-model", "process", "sequence", 
 const MAX_TITLE = 200;                       // the design tooling applies its own, stricter limit
 const TIMEOUT_MS = 60000;
 
-/** The arguments of `new diagram` for these values (throws when one is not acceptable). */
-function newDiagramArgs({ owner, title, category } = {}) {
+const FORMATS = ["mermaid-md", "drawio-svg"];   // what Make New may create (diagram library 7.2; DBML is "later")
+
+/** The arguments of `new diagram` for these values (throws when one is not acceptable). Mermaid without a format keeps
+ *  the arguments it always had; a draw.io diagram adds `--format=drawio-svg` (T-97 lane C1). */
+function newDiagramArgs({ owner, title, category, format } = {}) {
   if (typeof owner !== "string" || !FEATURE_ID.test(owner)) throw new Error("the owner must be a feature ID such as FD-0001");
   if (typeof title !== "string" || !title.trim()) throw new Error("the diagram needs a name");
   if (title.length > MAX_TITLE) throw new Error(`the diagram name is longer than ${MAX_TITLE} characters`);
   if (/[\u0000-\u001f\u007f-\u009f]/.test(title)) throw new Error("the diagram name contains a line break or control character");
   if (!CATEGORIES.includes(category)) throw new Error(`the category must be one of ${CATEGORIES.join(", ")}`);
   // `--name=value` keeps a value that starts with "-" from being read as an option.
-  return ["new", "diagram", `--feature=${owner}`, `--title=${title}`, `--category=${category}`, "--json"];
+  if (format !== undefined && !FORMATS.includes(format)) throw new Error(`the format must be one of ${FORMATS.join(", ")}`);
+  return ["new", "diagram", `--feature=${owner}`, `--title=${title}`, `--category=${category}`,
+          ...(format && format !== "mermaid-md" ? [`--format=${format}`] : []), "--json"];
+}
+
+const ANY_DIAGRAM_ID = /^(?:FD-\d{4}-D[1-9]\d*|AD-\d{4})$/;
+
+/** The arguments of `registry retire ID [--confirm] --json` (diagram library 7.6, R3): without `confirm` the
+ *  references are only listed; with it the diagram is retired (its ID is never issued again). */
+function retireArgs({ id, confirm = false, json = true } = {}) {
+  if (typeof id !== "string" || !ANY_DIAGRAM_ID.test(id)) throw new Error("not a diagram ID");
+  return ["registry", "retire", id, ...(confirm === true ? ["--confirm"] : []), ...(json ? ["--json"] : [])];
 }
 
 const FEATURE_DOC = /^designs\/features\/(?:[^\\/\0:]+\/)*[^\\/\0:]+\.md$/;   // no backslash, NUL or colon
@@ -120,13 +134,57 @@ function run({ python, root, args, timeoutMs = TIMEOUT_MS, execFileImpl = execFi
   });
 }
 
-/** Create and register one standalone Mermaid diagram; resolves to {path, diagram_id, owner, category}. */
+/** Create and register one standalone diagram (Mermaid, or draw.io with format drawio-svg); resolves to
+ *  {path, diagram_id, owner, category} (and `format`, from tooling that reports it). A draw.io result must be a .drawio.svg, a Mermaid one a .md. */
 async function newDiagram(opts, fields) {
   const made = await run({ ...opts, args: newDiagramArgs(fields) });
+  const visual = fields.format === "drawio-svg";
   if (!made || typeof made.path !== "string" || !made.path.startsWith("designs/features/") || made.path.includes("..") ||
-      typeof made.diagram_id !== "string" || !DIAGRAM_ID.test(made.diagram_id) || made.owner !== fields.owner)
+      typeof made.diagram_id !== "string" || !DIAGRAM_ID.test(made.diagram_id) || made.owner !== fields.owner ||
+      made.path.toLowerCase().endsWith(".drawio.svg") !== visual || (!visual && !made.path.endsWith(".md")))
     throw new Error("the design tooling returned an unexpected result");
   return made;
+}
+
+/** List a diagram's references (confirm false) or retire it (confirm true). Resolves to {diagram_id, title, references,
+ *  retired}. The JSON form (`--json`) is used; a tooling without it is answered from its text output. */
+async function retire(opts, { id, confirm }) {
+  const parse = require("./drawio").parseRetireText;
+  const check = (r) => {
+    if (!r || typeof r.diagram_id !== "string" || !Array.isArray(r.references) || r.references.some((x) => typeof x !== "string") ||
+        typeof r.retired !== "boolean" || r.retired !== !!confirm)
+      throw new Error("the design tooling returned an unexpected result");
+    return r;
+  };
+  const unsure = "it may or may not have retired the diagram: run python -m tools.design check";
+  try {
+    return check(await run({ ...opts, args: retireArgs({ id, confirm }), jsonOnProblems: !confirm, unsure }));
+  } catch (err) {
+    if (!/unrecognized arguments: --json/.test(String(err.message))) throw err;
+  }
+  // a tooling without --json: its text (exit 1 when only listed, 0 when retired)
+  const text = await runText({ ...opts, args: retireArgs({ id, confirm, json: false }), okCodes: confirm ? [0] : [1], unsure });
+  const refs = parse(text);
+  if (!refs) throw new Error("the design tooling returned an unexpected result");
+  return check({ diagram_id: id, title: "", references: refs, retired: !!confirm && /^retired \S+ on /m.test(text) });
+}
+
+/** Like run, for a command that prints text: resolves to its output when it exits with one of `okCodes`. */
+function runText({ python, root, args, okCodes = [0], timeoutMs = TIMEOUT_MS, execFileImpl = execFile, unsure = "" }) {
+  if (typeof python !== "string" || !python) return Promise.reject(new Error("no Python interpreter is configured"));
+  const argv = ["-B", "-E", "-m", "tools.design", ...args, "--root", root];
+  const options = { cwd: root, windowsHide: true, shell: false, timeout: timeoutMs, maxBuffer: 1 << 20, encoding: "utf8" };
+  return new Promise((resolve, reject) => {
+    execFileImpl(python, argv, options, (err, stdout, stderr) => {
+      const code = err ? err.code : 0;
+      if (okCodes.includes(code)) { resolve(String(stdout)); return; }
+      const said = String(stderr || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || "";
+      const e = new Error(err && (err.killed || err.signal) ? `the design tooling did not finish and was stopped; ${unsure}`
+                                                             : said.replace(/^design: error: /, "") || `the design tooling failed (${code})`);
+      e.refused = !(err && (err.killed || err.signal));
+      reject(e);
+    });
+  });
 }
 
 const UNSURE_UPDATE = "it may or may not have updated documents: run python -m tools.design transaction status";
@@ -145,5 +203,5 @@ async function resolveTransaction(opts, fields) {
   return r;
 }
 
-module.exports = { newDiagram, newDiagramArgs, refreshBlocks, refreshBlocksArgs, resolveTransaction, transactionArgs, run,
+module.exports = { newDiagram, newDiagramArgs, retire, retireArgs, runText, FORMATS, refreshBlocks, refreshBlocksArgs, resolveTransaction, transactionArgs, run,
                    moveArgs, moveSources, CATEGORIES, TIMEOUT_MS };

@@ -238,6 +238,15 @@ only through geometry, computed at query time.
      conversation registers it with `python -m tools.design registry adopt`, and
      technical-lead adds its generated copy as above. A command that hands out the next
      `AD-` ID does not exist yet.
+   - Visual diagrams (`.drawio.svg`, T-97 draw.io) are feature-owned only, are edited in
+     draw.io and are shown in feature documents as generated image links
+     ([diagram-library.md sections 6.6 and 10](diagram-library.md)). The repository's
+     `.gitattributes` scopes one rule to them, `*.drawio.svg diff=drawio -merge`: Git
+     never text-merges them (a conflict keeps one valid version), and
+     `python -m tools.design setup-git-diff` (local, opt-in; `--dry-run`, `--replace`)
+     sets the textconv so that `git diff` shows the decoded graph
+     ([diagram-library.md section 11](diagram-library.md)). Every other file merges as
+     before.
 2. Use the change-impact tool, which applies the rules above. The user guide,
    [tools/impact/README.md](../../tools/impact/README.md), covers the commands,
    exit codes, reports and known limitations.

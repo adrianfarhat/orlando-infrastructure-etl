@@ -6,13 +6,15 @@ const STORM_COUNT = 5;          // C5: more than 5 sources ...
 const STORM_WINDOW_MS = 2000;   // ... changed within 2 seconds: no automatic refresh
 
 /** Whether a repository-relative path is something diagram blocks are generated from: the
- *  registry, an architecture document, or a standalone source in a designs/**\/diagrams/ folder.
+ *  registry, an architecture document, or a standalone source in a designs/**\/diagrams/ folder
+ *  (a Mermaid `.md` or, T-97 lane C2, a draw.io `.drawio.svg`; the format is not assumed, G12).
  *  Feature documents themselves are not sources: saving one never triggers a refresh. */
 function isSourcePath(rel) {
   if (typeof rel !== "string" || !rel || rel.startsWith("../") || rel.includes("/../")) return false;
   if (rel === "designs/diagrams/registry.yml") return true;
-  if (!rel.toLowerCase().endsWith(".md")) return false;
-  if (rel.startsWith("docs/architecture/")) return true;
+  const lower = rel.toLowerCase(), visual = lower.endsWith(".drawio.svg");
+  if (!lower.endsWith(".md") && !visual) return false;
+  if (rel.startsWith("docs/architecture/")) return !visual;
   const parts = rel.split("/");
   return parts[0] === "designs" && parts.length >= 3 && parts[parts.length - 2] === "diagrams";
 }

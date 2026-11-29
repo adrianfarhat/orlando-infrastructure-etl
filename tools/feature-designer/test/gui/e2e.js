@@ -35,7 +35,15 @@ async function waitFor(fn, ms = 15000, every = 150) { const t0 = Date.now(); whi
 async function waitVersion(v) { if (!(await waitFor(async () => (await version()) > v))) throw new Error("the document did not change"); await sleep(200); }
 const doc = (p = FEATURE) => app.host("doc", { path: p });
 const center = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
-async function box(sel) { const l = f.locator(sel).first(); await l.scrollIntoViewIfNeeded(); await sleep(100); return l.boundingBox(); }
+/** A block's box. The view re-renders its blocks whenever the document changes (for example when Mark Sharp's
+ *  just-typed text arrives during step 11d), which detaches the element between resolving and scrolling: then the
+ *  locator is queried again and the scroll retried (only for that error; anything else fails as before). */
+async function box(sel) {
+  for (let i = 0; ; i++) {
+    try { const l = f.locator(sel).first(); await l.scrollIntoViewIfNeeded(); await sleep(100); const b = await l.boundingBox(); if (b) return b; throw new Error("Element is not attached to the DOM (no box)"); }
+    catch (e) { if (i >= 5 || !/not attached to the DOM/.test(String(e.message))) throw e; await sleep(300); }
+  }
+}
 async function blockAfter(heading) {
   return f.evaluate((hd) => {
     const bs = [...document.querySelectorAll("#doc > .block")];
@@ -606,8 +614,12 @@ async function prB1Steps() {
     const b = await blockAfter("3. Logic");
     await placeMenu(b.idx, "Add Existing Diagram");
     await f.waitForSelector(".tree li.item", { state: "attached", timeout: 20000 });
-    await f.locator('.dlg input[type="search"]').fill("pipe flow"); await sleep(200);
-    const listed = await f.evaluate(() => [...document.querySelectorAll(".tree li.item")].filter((li) => li.offsetParent).map((li) => li.dataset.id));
+    await f.locator('.dlg input[type="search"]').fill("pipe flow");
+    // the dialog shows the cached library at once and the fresh one when it arrives: wait (bounded) for the expected
+    // list instead of a fixed 200 ms; the assertion below is unchanged
+    const visibleIds = () => f.evaluate(() => [...document.querySelectorAll(".tree li.item")].filter((li) => li.offsetParent).map((li) => li.dataset.id));
+    await waitFor(async () => JSON.stringify(await visibleIds()) === '["FD-0001-D1"]', 10000);
+    const listed = await visibleIds();
     rec("B3d the new diagram is listed in the library under its owner", JSON.stringify(listed) === '["FD-0001-D1"]', listed);
     await app.page.keyboard.press("Escape");
   });
@@ -722,8 +734,11 @@ async function prB1Steps() {
     const b = await blockAfter("3. Logic");
     await placeMenu(b.idx, "Add Existing Diagram");
     await f.waitForSelector(".tree li.item", { state: "attached", timeout: 20000 });
-    await f.locator('.dlg input[type="search"]').fill("FD-0001-D2"); await sleep(200);
-    const listed = await f.evaluate(() => [...document.querySelectorAll(".tree li.item")].filter((li) => li.offsetParent).length);
+    await f.locator('.dlg input[type="search"]').fill("FD-0001-D2");
+    // cached library first, the fresh one (without the retired diagram) when it arrives: wait (bounded), same assertion
+    const visibleCount = () => f.evaluate(() => [...document.querySelectorAll(".tree li.item")].filter((li) => li.offsetParent).length);
+    await waitFor(async () => (await visibleCount()) === 0, 10000);
+    const listed = await visibleCount();
     await app.page.keyboard.press("Escape");
     const t = await text(), v = await version();
     await f.locator('.gen[data-diagram="FD-0001-D2"] .remove-ref').click();
