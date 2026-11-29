@@ -234,10 +234,13 @@ class Validation(unittest.TestCase):
                       "owner (E3, U10)", found)
 
     def test_formats_categories_and_reserved_formats(self):
+        # drawio-svg is accepted since T-97 lane C1, but only for a .drawio.svg path; reserved formats stay refused
         self.edit_registry("format: mermaid-md", "format: drawio-svg")
-        self.assertIn("format drawio-svg is not accepted yet (visual diagrams arrive with the draw.io integration (PR C))",
+        self.assertIn("FD-0001-D1: a drawio-svg source must be a .drawio.svg file", "\n".join(check(self.ws)))
+        self.edit_registry("format: drawio-svg", "format: mermaid-mmd")
+        self.assertIn("format mermaid-mmd is not accepted yet (reserved for a later, separately approved design)",
                       "\n".join(check(self.ws)))
-        self.edit_registry("format: drawio-svg", "format: mermaid-md")
+        self.edit_registry("format: mermaid-mmd", "format: mermaid-md")
         self.edit_registry("category: other", "category: architecture")
         self.assertIn("category must be one of system-architecture, data-model, process, sequence, state, ui, legend, "
                       "other, found 'architecture'", "\n".join(check(self.ws)))

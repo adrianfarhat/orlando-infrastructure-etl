@@ -904,3 +904,83 @@ the user's completion authorization of 2026-11-27.
     change. Unit and GUI assertions that name `docs/architecture/system-architecture.md` as the
     source of `AD-0011` must be made state-independent before M1-4 (they read the resolved
     source).
+
+## 2026-11-28: T-97 draw.io C1 — implementation choices (for review)
+
+Lane C1 of the draw.io work: the design tooling (`tools/design/`). The Feature Designer extension,
+its README and its toolchain, including installing the pinned draw.io, belong to lane C2 and are
+not changed here. Built on the approved design (diagram library
+sections 4, 6.6, 7, 9, 10 and 11; V1–V8, R1–R7, U1–U14, G1–G12), which is unchanged.
+
+1. **`drawio-svg` is accepted** in the registry (`FORMATS`), only for a `.drawio.svg` path in an
+   approved folder (feature-owned: a `diagrams/` folder under `designs/features/`, U12). All
+   draw.io logic is in `tools/design/drawio.py`; the shared modules only dispatch to it.
+2. **Reading is hardened and never raises.** Any DOCTYPE or ENTITY declaration is refused before
+   parsing and again in the parser (no entity expansion, no external resource); files over
+   10 MB and pages over 20 MB decompressed are not read; every failure is a message (E10), never
+   a traceback. Compressed pages are base64 of raw deflate of the URI-encoded graph, as draw.io
+   writes them.
+3. **Identity** is read only from the root cell (the one cell without a parent) of the first page:
+   `fd_diagram_id` and `fd_feature_id` or `fd_owner_document` (U10). The `<mxfile>` attribute and
+   the SVG image part are never used. The registry decides; a difference is E3.
+4. **The tooling writes a draw.io file only to write identity:** `new diagram --format drawio-svg`
+   (from `designs/templates/visual-diagram.drawio.svg`) and `registry adopt` of a file without an
+   ID (`--feature` required; with an ID the file is not touched). `set_identity` changes only the
+   root cell's start tag in the decoded graph (a plain `<mxCell id="0"/>` becomes the
+   `UserObject` form draw.io writes) and the SVG `content` attribute; every other byte of the file
+   is kept, a compressed page is re-compressed and decodes to the same graph apart from the
+   identity, and the result is read back before anything is written. A layout it cannot locate
+   exactly (root cell not first, root cell with content, several pages) is refused, never
+   approximated. Both write paths were opened, edited, saved and reopened in the real pinned
+   draw.io with the identity intact.
+5. **E10 = transparent, not "not white".** The design's catalogue (E10) names a transparent
+   background; a missing, `none` or `transparent` model background is reported, another opaque
+   colour is accepted. New files are white (the template).
+6. **Unsafe SVG content is reported, never removed:** script and other active elements (`iframe`,
+   `object`, `embed`, form controls, `base`, `meta`, `link`), `on*` attributes, `javascript:` and
+   `vbscript:` URLs, `href`/`src`-like attributes that are not a fragment or a `data:image/`, CSS
+   `url()` that is not, `@import` and `<?xml-stylesheet?>`, also inside `foreignObject`. An
+   outbound `<a href>` loads nothing and is allowed. Labels inside the compressed graph are not
+   inspected (they are not rendered from the file; draw.io sanitises its own labels).
+7. **Rendering (6.6).** A visual block is the caption (same form as for Mermaid, with the note
+   "generated image link; edit the diagram in draw.io, not this block") and
+   `![<title>](<relative path>)`. It depends only on the ID, title and path, so U13 fingerprints
+   make it stale only when those change. A stale image path is reported as E14. Apply to source is
+   refused for visual diagrams; Discard manual change works. The caption and image are one Markdown
+   paragraph (the block has no blank line, T-96), so a narrow image can sit beside the caption.
+8. **Moves are format-neutral (G12):** `registry move`, `adopt-moves`, `relink --path`, `retire`
+   and the diagram index accept `drawio-svg`; the move write set allows `.drawio.svg` in a
+   `diagrams/` folder; a case-only rename's intermediate keeps the `.drawio.svg` extension;
+   adopting an observed rename checks that the destination is a readable one-page diagram.
+9. **Allocator.** Decoded root-cell IDs count in the working tree and in the committed history
+   (the `content` lines in `git log -p`, read with `--no-textconv`), besides the registry lines.
+10. **E13** covers Markdown image links and `<img src>` to a `.drawio.svg` in the hand-written
+    Markdown under `designs/` outside diagram blocks (plain links are not reported). A
+    `.drawio.svg` under `designs/` outside an approved folder is reported; `.drawio` files (no
+    `.svg`), `designs/templates/` and `designs/index/` are never read.
+11. **Git.** `.gitattributes` holds one rule, `*.drawio.svg diff=drawio -merge`. `drawio-diff` prints
+    the decoded graph with attributes sorted and editor noise dropped (`host`, `agent`,
+    `modified`, `etag`, `version`, `type`, `compressed`, `pages`, `dx`, `dy`, and whether a page is
+    compressed). `setup-git-diff` shows and then writes only `git config --local
+    diff.drawio.textconv`, idempotently; a different existing value needs `--replace`.
+12. **Real-editor proof.** The pinned VSIX was verified by SHA-256 and installed into a disposable
+    profile outside the repository with the test build's own `--install-extension`, with offline
+    mode set in that profile only. Observation for lane C2: the reviewed VSIX file is
+    gzip-wrapped (as the Marketplace delivers it), and the reviewed SHA-256 is of those bytes.
+13. **Designer interface** (version 1, fields only added). `diagram-name` takes an optional
+    `format`. `new diagram --json` also prints `format`, for both formats. New read-only
+    operations:
+    - `drawio` (`diagram_id`: an ID, alias or path) returns the identity, `pages`, `background`,
+      `graph_problems`, `unsafe`, `valid`, `safe` and the editor to open it with;
+    - `drawio-info` (`path`) returns the same, plus `problems[]`;
+    - `references` (`diagram_id`) returns what Retire lists: blocks, `created_from` links and,
+      for a visual diagram, hand-written image links (7.6).
+    `registry retire ID [--confirm] --json` prints the references and the result. `resolve` and
+    `blocks` report `editor: "drawio"` and `format: "drawio-svg"`. The library lists visual
+    diagrams with their format, category and path.
+14. **Network.** In the real-editor verification, the draw.io webview made no non-local request.
+    The VS Code 1.146.0 workbench itself made one Marketplace `extensionquery` request, also with
+    recommendations and experiments switched off. It is not draw.io and is outside R1; it is
+    recorded in the evidence.
+
+Evidence: `t97-completion-evidence/drawio/c1/` (outside the repository).

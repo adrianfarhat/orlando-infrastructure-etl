@@ -10,6 +10,9 @@ When the history cannot be read completely, allocation stops instead of guessing
 - not a Git repository, Git not installed, or `git log` fails: error;
 - a shallow clone (history cut off): error, with `git fetch --unshallow` as the fix;
 - a repository without any commit yet: allowed (nothing has been retired).
+Visual sources (`.drawio.svg`) keep their ID on the graph's root cell, inside the compressed
+`content` attribute: those history lines are decoded too (drawio.ids_in_history_line), as well as
+the registry lines, which name every registered visual diagram in plain text.
 
 Known limits (documented in designs/README.md and DECISIONS.md):
 - an ID that was created and deleted without ever being committed is not recorded
@@ -87,10 +90,13 @@ def committed_ids(root: Path) -> set[str]:
     if log.returncode:
         raise DesignError(_why("`git log` failed: " + log.stderr.decode("utf-8", "replace").strip()[:200]))
     found = set()
+    from .drawio import ids_in_history_line             # visual sources: the decoded root-cell ID (lane C1)
     for line in log.stdout.decode("utf-8", "replace").split("\n"):
         m = _HISTORY_LINE.match(line.rstrip("\r"))
         if m:
             found.add(m.group(1))
+        elif " content=" in line:
+            found.update(ids_in_history_line(line.rstrip("\r")))
     return found
 
 

@@ -289,7 +289,8 @@ the features that show it.
   reference first and changes nothing; repeat with `--confirm`. Its ID is never issued again,
   and remaining references are reported.
 - **Register** a source made outside `new diagram` (for example an interrupted command) with
-  `python -m tools.design registry adopt <path> --category <category>`.
+  `python -m tools.design registry adopt <path> --category <category>` (a visual diagram also
+  needs `--title`; see [Visual diagrams](#visual-diagrams-drawio)).
 - **Look up** a diagram's authoritative source with `python -m tools.design resolve <ID or alias>`.
 
 `check` reports, and never fixes: unknown, duplicate or colliding IDs and aliases, owners and ID
@@ -308,6 +309,50 @@ fix it.
 
 Mermaid stays editable text. Preview it in VS Code (Markdown preview with Mermaid support)
 or on GitHub.
+
+### Visual diagrams (draw.io)
+
+A visual diagram is a draw.io file saved as `.drawio.svg` (format `drawio-svg`): the editable graph
+and an image of exactly that layout in one file. It is drawn in the pinned draw.io extension
+(`hediet.vscode-drawio` 1.19.261106065, offline; set up as described in
+`tools/feature-designer/README.md`), never
+converted from or to Mermaid.
+
+- **Create** one with
+
+  ```text
+  python -m tools.design new diagram --feature FD-0001 --title "One Map Pan" --category system-architecture --format drawio-svg
+  ```
+
+  It creates `test1_system-architecture_one-map-pan.drawio.svg` from
+  [templates/visual-diagram.drawio.svg](templates/visual-diagram.drawio.svg) (one page, white
+  background) and registers it, all or nothing, like a Mermaid source. Mermaid and visual
+  diagrams share one ID sequence per feature.
+- **Identity.** The ID and the owner are stored on the diagram's root cell (`fd_diagram_id`,
+  `fd_feature_id`), visible in draw.io's **Edit Data** with nothing selected. draw.io keeps them
+  through every save. The title lives in the registry only. Do not change these properties by
+  hand.
+- **Rules `check` reports** (it never changes the file): exactly one page, a decodable graph and a
+  non-transparent background (E10); the root-cell identity agrees with the registry (E3); a copy
+  of a registered diagram (E4) or an unregistered file (E5); unsafe SVG content (scripts, event
+  handlers, `javascript:` URLs, external images, fonts or style sheets; embedded `data:` images
+  are fine); a hand-written image link to a `.drawio.svg` outside a diagram block (E13; use a
+  block, which follows moves); and a block whose image path is out of date (E14). A `.drawio`
+  file without `.svg` is not a library diagram and is never read.
+- **In a feature**, a diagram block of a visual diagram holds the caption and
+  `![<title>](<relative path>)`. It goes out of date only when the title or the path changes,
+  never when the drawing changes (the image is the source itself). Discard manual change works as
+  for Mermaid; Apply to source does not apply.
+- **Move, adopt-moves, relink and retire** work as for Mermaid sources. **Register** an existing
+  file with `registry adopt <path> --category <category> --title <title>`; a file without an ID
+  also needs `--feature FD-0001`, and then only its root cell gains the new ID.
+- **Diffs.** The graph inside the file is compressed, so a plain `git diff` is one unreadable line.
+  Run `python -m tools.design setup-git-diff` once (it shows, then writes, the local setting
+  `diff.drawio.textconv`, for this repository only); `git diff` then shows the decoded graph
+  (`python -m tools.design drawio-diff <file>` prints it directly). `.gitattributes` also marks
+  `*.drawio.svg` `-merge`: if two branches change one diagram, Git reports a conflict and keeps a
+  valid file (yours); take the other version with `git checkout --theirs <file>` and redo the
+  other change in draw.io.
 
 ### Moving diagram sources
 

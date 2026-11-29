@@ -234,10 +234,13 @@ class Commit(unittest.TestCase):
 
     def test_the_write_set_is_narrow(self):
         for bad in ("docs/architecture/diagrams/x.md", "designs/features/x.md", "designs/diagrams/registry.yml",
-                    "designs/features/diagrams/x.drawio.svg", "designs/features/a/../diagrams/x.md", "tools/x.md"):
+                    "designs/features/x.drawio.svg", "designs/features/diagrams/x.svg", "designs/features/diagrams/x.drawio",
+                    "docs/architecture/diagrams/x.drawio.svg", "designs/features/a/../diagrams/x.md", "tools/x.md"):
             with self.subTest(path=bad), self.assertRaises(DesignError):
                 transactions._move_rel(bad)
         self.assertEqual(transactions._move_rel("designs/features/p/diagrams/x.md"), "designs/features/p/diagrams/x.md")
+        self.assertEqual(transactions._move_rel("designs/features/diagrams/x.drawio.svg"),   # lane C1: visual sources
+                         "designs/features/diagrams/x.drawio.svg")
 
 
 class Records(unittest.TestCase):

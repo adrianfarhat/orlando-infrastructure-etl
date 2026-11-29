@@ -21,7 +21,7 @@ purposes:
   - {purpose: doc,          paths: ["docs/**", "**/*.md"]}
   - {purpose: dependency,   paths: ["requirements.txt", "web/package.json", "web/package-lock.json",
                                     "tools/feature-designer/package.json", "tools/feature-designer/package-lock.json"]}
-  - {purpose: config,       paths: ["impact.yml", "registry/**", ".gitignore", "web/.gitignore", ".claude/**",
+  - {purpose: config,       paths: ["impact.yml", "registry/**", ".gitignore", ".gitattributes", "web/.gitignore", ".claude/**",
                                     "web/next.config.ts", "web/tsconfig.json", "web/eslint.config.mjs"]}
   - {purpose: data,         paths: ["data/**"]}
 

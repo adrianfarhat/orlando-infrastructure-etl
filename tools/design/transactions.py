@@ -585,15 +585,17 @@ def _read_record(root: Path, folder: Path) -> Record:
 
 
 def _move_rel(rel) -> str:
-    """A path a registry move may touch (G5, G12): a `.md` file in a `diagrams/` folder under
-    designs/features/; never docs/architecture/. String checks only (links: safe_move_path)."""
+    """A path a registry move may touch (G5, G12): a `.md` or `.drawio.svg` file in a `diagrams/`
+    folder under designs/features/; never docs/architecture/. String checks only (links:
+    safe_move_path)."""
     rel = _clean_rel(rel)
     parts = rel.split("/")
     if rel == "docs/architecture" or rel.startswith("docs/architecture/"):
         raise DesignError(f"{rel} is under docs/architecture/; a move never touches it")
-    if not (rel.startswith(FEATURES) and len(parts) >= 4 and parts[-2] == "diagrams" and rel.endswith(".md")):
-        raise DesignError(f"{rel} is not a feature-owned diagram source (a .md file in a diagrams/ folder under "
-                          f"{FEATURES})")
+    if not (rel.startswith(FEATURES) and len(parts) >= 4 and parts[-2] == "diagrams"
+            and rel.endswith((".md", ".drawio.svg"))):
+        raise DesignError(f"{rel} is not a feature-owned diagram source (a .md or .drawio.svg file in a diagrams/ "
+                          f"folder under {FEATURES})")
     return rel
 
 

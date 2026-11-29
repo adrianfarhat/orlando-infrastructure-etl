@@ -192,10 +192,11 @@ class RealRegistryTests(unittest.TestCase):
         tracked = [f["path"] for f in json.loads((FIXTURES / "tracked_565706f.json").read_text("utf-8"))["files"]]
         # Files added after the frozen fixture: the impact tool (T-83), the Feature Design
         # Workspace (T-94: designs/, tools/design/ and the shared VS Code tasks) and the
-        # Feature Designer (T-97: tools/feature-designer/, without its Git-ignored folders).
+        # Feature Designer (T-97: tools/feature-designer/, without its Git-ignored folders), and
+        # the repository's .gitattributes (T-97 draw.io C1: *.drawio.svg diff=drawio -merge).
         added_trees = (PACKAGE, REPO_ROOT / "designs", REPO_ROOT / "tools" / "design", REPO_ROOT / "tools" / "feature-designer")
         ignored = {"__pycache__", "node_modules", ".toolchain", ".vscode-test", ".run"}
-        new = ["impact.yml", "registry/components.yml", ".vscode/tasks.json"] + [
+        new = ["impact.yml", "registry/components.yml", ".vscode/tasks.json", ".gitattributes"] + [
             p.relative_to(REPO_ROOT).as_posix() for tree in added_trees for p in tree.rglob("*")
             if p.is_file() and not ignored.intersection(p.parts) and not p.name.endswith((".vsix", ".txt"))]
         files = tracked + new

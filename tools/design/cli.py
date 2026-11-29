@@ -1,8 +1,10 @@
 """Command line for the Feature Design Workspace.
 
   python -m tools.design new feature [--name NAME] [--parent PARENT] [--convert-parent] [--root DIR]
-  python -m tools.design new diagram --feature FD-0001 [--title TITLE] [--category CATEGORY] [--root DIR]
-  python -m tools.design registry adopt PATH --category CATEGORY | adopt-architecture
+  python -m tools.design new diagram --feature FD-0001 [--title TITLE] [--category CATEGORY]
+                                    [--format mermaid-md|drawio-svg] [--root DIR]
+  python -m tools.design registry adopt PATH --category CATEGORY [--title TITLE] [--feature FD-0001]
+  python -m tools.design registry adopt-architecture
   python -m tools.design registry relink ID [--path PATH] [--title TITLE] [--heading ANCHOR [--ordinal N]]
   python -m tools.design registry retire ID [--confirm]
   python -m tools.design registry move SOURCE [SOURCE ...] --to DEST [--to DEST ...] [--confirm TOKEN] [--json]
@@ -24,6 +26,8 @@
   python -m tools.design check [--root DIR]
   python -m tools.design designer [--root DIR]  < request.json   (the Feature Designer interface, T-97)
   python -m tools.design designer --serve [--root DIR]   (one JSON request per line until end of input)
+  python -m tools.design drawio-diff FILE   (Git textconv: a .drawio.svg's decoded graph; writes nothing)
+  python -m tools.design setup-git-diff [--replace] [--dry-run] [--root DIR]   (local diff.drawio.textconv)
 
 Exit codes: 0 success; 1 problems found (check, index --check) or a refused designer request;
 2 a usage or file error, including a refused name or destination, or a malformed designer
@@ -76,11 +80,16 @@ def build_parser() -> argparse.ArgumentParser:
                          "Feature Designer)")
     diagram.add_argument("--category", default="other", choices=registry.CATEGORIES,
                          help="the diagram's category (part of its file name): " + ", ".join(registry.CATEGORIES))
+    diagram.add_argument("--format", default="mermaid-md", choices=registry.STANDALONE_FORMATS,
+                         help="mermaid-md (code-first, the default) or drawio-svg (visual, edited in draw.io)")
     reg = sub.add_parser("registry", help="change the diagram registry (designs/diagrams/registry.yml) under its lock")
     ops = reg.add_subparsers(dest="action", required=True, metavar="ACTION")
     adopt = ops.add_parser("adopt", help="register an existing, unregistered Mermaid diagram source")
     adopt.add_argument("path", help="the source file, e.g. designs/features/diagrams/x_process_y.md")
     adopt.add_argument("--category", required=True, choices=registry.CATEGORIES)
+    adopt.add_argument("--title", help="drawio-svg: the diagram's title (a draw.io file holds none)")
+    adopt.add_argument("--feature", help="drawio-svg without an ID: the owning feature; a new, never-used ID is "
+                                         "written on its root cell")
     adopt_arch = ops.add_parser("adopt-architecture", help="stage M0: register the architecture diagrams in place "
                                                            "(AD IDs, catalog IDs as aliases; no document is changed)")
     relink = ops.add_parser("relink", help="change a diagram's path or title, or re-point an embedded diagram")
@@ -141,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     retire = ops.add_parser("retire", help="retire a diagram (lists its references; the ID is never reused)")
     retire.add_argument("diagram_id", help="the diagram ID or alias")
     retire.add_argument("--confirm", action="store_true", help="retire it (without this, only the references are listed)")
+    retire.add_argument("--json", action="store_true", help="print the references and the result as one JSON object")
     arch = sub.add_parser("architecture", help="T-97 M1: the generated copies of architecture diagrams (read only)")
     arch_ops = arch.add_subparsers(dest="action", required=True, metavar="ACTION")
     snap = arch_ops.add_parser("snapshot", help="record the pre-migration state (documents and diagrams) in a new file")
@@ -177,6 +187,13 @@ def build_parser() -> argparse.ArgumentParser:
                        help="only report whether the indexes, summary tables and Related features rows are up to "
                             "date (writes nothing)")
     sub.add_parser("check", help="check every feature specification and both indexes")
+    dd = sub.add_parser("drawio-diff", help="print a .drawio.svg's editable graph, decoded and stable (the Git "
+                                            "textconv for *.drawio.svg); writes nothing")
+    dd.add_argument("file", help="the .drawio.svg file")
+    sgd = sub.add_parser("setup-git-diff", help="write the local Git setting diff.drawio.textconv (this repository "
+                                                "only), after showing it")
+    sgd.add_argument("--replace", action="store_true", help="replace a different existing value")
+    sgd.add_argument("--dry-run", action="store_true", help="only show what would be written")
     rb = sub.add_parser("refresh-blocks", help="refresh the out-of-date diagram blocks of closed feature documents as "
                                                "one recoverable update: every listed document, or rolled back; an interruption leaves a "
                                                "record to complete or undo explicitly (T-97 PR B2b-1)")
@@ -193,7 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="carry out the action on exactly the state that was shown (forget-window takes no token)")
     tx.add_argument("--json", action="store_true", help="print the result as JSON")
     for p in (feature, diagram, designer, index, sub.choices["check"], adopt, adopt_arch, relink, retire, unlock,
-              resolve, reconcile, rb, tx, move, adopt_moves, move_back, extract, snap, copy, ver):
+              resolve, reconcile, rb, tx, move, adopt_moves, move_back, extract, snap, copy, ver, sgd):
         p.add_argument("--root", type=Path, help="repository root (default: found from the current folder)")
     return parser
 
@@ -218,7 +235,13 @@ def main(argv: list[str] | None = None, stdout: TextIO | None = None, stderr: Te
                                           "error": {"code": "workspace", "message": str(exc)}}), file=out)
                 return designer_api.EXIT_BAD
             return _serve(root, out) if args.serve else _designer(root, out)
+        if args.command == "drawio-diff":           # Git runs it on a temporary file: no workspace needed
+            from . import drawio
+            return drawio.diff_main(args.file, out)
         root = workspace.find_root(args.root if args.root is not None else Path.cwd())
+        if args.command == "setup-git-diff":
+            from . import drawio
+            return drawio.setup_git_diff(root, out, replace=args.replace, dry_run=args.dry_run)
         if args.command == "new":
             if interactive is None:                 # a closed stdin (None) is not interactive
                 interactive = sys.stdin is not None and sys.stdin.isatty()
@@ -361,10 +384,15 @@ def _new_diagram(args, root: Path, out: TextIO, ask: Callable[[str], str], inter
         if not interactive:
             raise DesignError("--title is required when not running interactively")
         title = ask("Diagram title: ")
-    created = ownership.new_diagram(root, args.feature, title, args.category)
+    fmt = getattr(args, "format", "mermaid-md")
+    if fmt == "drawio-svg":                         # T-97 lane C1: a visual diagram (drawio.py)
+        from . import drawio
+        created = drawio.new_diagram(root, args.feature, title, args.category)
+    else:
+        created = ownership.new_diagram(root, args.feature, title, args.category)
     if getattr(args, "json", False):
         print(json.dumps({"path": created.path, "diagram_id": created.diagram_id, "owner": created.owner,
-                          "category": created.category}, sort_keys=True), file=out)
+                          "category": created.category, "format": fmt}, sort_keys=True), file=out)
         return EXIT_OK
     print(f"created {created.path} ({created.diagram_id}, owned by {created.owner}, category {created.category}) "
           f"and registered it in {registry.REGISTRY}", file=out)
@@ -597,7 +625,7 @@ def _registry(args, root: Path, out: TextIO) -> int:
     if args.action == "extract":
         return _extract(args, root, out)
     if args.action == "adopt":
-        e = registry.adopt(root, args.path, args.category)
+        e = registry.adopt(root, args.path, args.category, title=args.title, feature=args.feature)
         print(f"registered {e.diagram_id} ({e.path}, owned by {e.owner_ref}). {note}", file=out)
         return EXIT_OK
     if args.action == "adopt-architecture":
@@ -631,6 +659,10 @@ def _registry(args, root: Path, out: TextIO) -> int:
               file=out)
         return EXIT_OK
     e, refs, done = registry.retire(root, args.diagram_id, args.confirm)
+    if getattr(args, "json", False):                    # for Feature Designer's Retire (lane C1/C2)
+        print(json.dumps({"diagram_id": e.diagram_id, "title": e.title, "format": e.format, "references": refs,
+                          "retired": done, "date": e.retired or None}, sort_keys=True, ensure_ascii=False), file=out)
+        return EXIT_OK if done else EXIT_PROBLEMS
     print(f"{e.diagram_id} ({e.title}) is referenced {len(refs)} time(s):", file=out)
     for r in refs:
         print(f"  {r}", file=out)

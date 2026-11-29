@@ -38,6 +38,11 @@ labelled `%%` and ER diagrams failed to parse. Bare `%%` lines in blocks generat
 are still read back as blank lines (LEGACY_BLANK_LINE). The fence is long enough that no line
 of the source can close it early.
 
+Visual diagrams (`drawio-svg`, T-97 lane C1, drawio.py): the generated lines are the caption and
+`![<title>](<relative path>)`, an image link to the .drawio.svg itself, so a block is out of date
+only when the title or the path changes, never when the diagram's content changes (diagram library
+6.6). Apply to source does not apply to them (the block holds no diagram content).
+
 Parsing rules (all outside the YAML front matter):
 - Markers are recognised only on a line of their own, outside fenced code (examples in code
   blocks are ignored) and outside the summary and Related features blocks.
@@ -103,6 +108,7 @@ class Source:
     problem: str = ""     # why this ID cannot be used (ambiguous or malformed source); '' when fine
     line: int = 0         # 1-based line of the source's opening Mermaid fence in `path` (0: unknown)
     owner: str = ""       # proposed diagrams: the owning feature's ID from `feature_id` ('' when not set)
+    format: str = ""      # "drawio-svg" for a visual diagram (rendered as an image link); '' for Mermaid
 
 
 # --------------------------------------------------------------------------- sources
@@ -170,7 +176,7 @@ def proposed_sources(root: Path) -> list[Source]:
     from . import registry
     reg = registry.load(root)
     return [_refuse_markers(_registered_source(root, e)) for e in sorted(reg.entries, key=lambda x: x.path)
-            if e.owner_kind == "feature" and e.status == "active" and e.format == "mermaid-md"]
+            if e.owner_kind == "feature" and e.status == "active" and e.format in registry.STANDALONE_FORMATS]
 
 
 def _refuse_markers(source: Source) -> Source:
@@ -190,6 +196,11 @@ def _registered_source(root: Path, e) -> Source:
     from .workspace import split_front_matter
     kind = "proposed" if e.owner_kind == "feature" else "current"
     owner = e.owner_ref if e.owner_kind == "feature" else ""
+    if e.format == "drawio-svg":                     # its block depends only on the title and the path (6.6)
+        if not (root / e.path).is_file():
+            return Source(e.diagram_id, "missing", e.title, e.path, "", (), False, owner=owner, format=e.format,
+                          problem=f"cannot be read: its source {e.path} is missing (E7)")
+        return Source(e.diagram_id, kind, e.title, e.path, "", (), False, True, owner=owner, format=e.format)
     try:
         text = (root / e.path).read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError):
@@ -318,6 +329,10 @@ def render(source: Source, feature_path: str) -> list[str]:
     here = posixpath.dirname(feature_path)
     link = _link(posixpath.relpath(source.path, here)) + ("#" + quote(source.anchor, safe="-_.~%") if source.anchor else "")
     label = "✅ Current architecture" if source.kind == "current" else "🔷 Proposed"
+    if source.format == "drawio-svg":                # caption plus the image link (diagram library 6.6)
+        from .drawio import NOTE as VISUAL_NOTE
+        return [f"**{label}: [{_cell(source.title)}]({link})** · `{source.diagram_id}` · {VISUAL_NOTE}",
+                f"![{_cell(source.title)}]({link})"]
     caption = f"**{label}: [{_cell(source.title)}]({link})** · `{source.diagram_id}` · {NOTE}"
     if source.legend:
         caption += f" · [legend]({_link(posixpath.relpath(LEGEND.split('#')[0], here))}#{LEGEND.split('#')[1]})"
@@ -429,6 +444,10 @@ def _block_states(rel: str, text: str, known: dict[str, Source], blocks) -> list
             out.append((Problem(rel, f"{at} was generated before fingerprints and {what}; whether it was edited by hand "
                                      f"cannot be established, so it is never overwritten automatically (E15): reconcile "
                                      f"with {fix}"), "conflict"))
+        elif state == "case1" and source.format == "drawio-svg" and _image_target(current) != _image_target(expected):
+            out.append((Problem(rel, f"line {b.start + 1}: stale image path in the {b.diagram_id} block of {rel}: expected "
+                                     f"{_image_target(expected)}; run `python -m tools.design index` or Refresh (E14)"),
+                        "regen"))
         elif state == "case1":
             out.append((Problem(rel, f"{at} is out of date with its source {source.path} (not edited since it was "
                                      "generated): run `python -m tools.design index`"), "regen"))
@@ -444,6 +463,12 @@ def _block_states(rel: str, text: str, known: dict[str, Source], blocks) -> list
                                      f"generated, so it is never overwritten automatically (E15): reconcile with {fix}"),
                         "conflict"))
     return out
+
+
+def _image_target(lines) -> str:
+    """The image link target of a generated visual block ('' when there is none)."""
+    m = re.search(r"!\[(?:[^\]\\]|\\.)*\]\(([^)\s]+)\)\s*$", lines[-1]) if lines else None
+    return m.group(1) if m else ""
 
 
 def problems(root: Path, features: list[Feature] | None = None) -> list[Problem]:
@@ -645,6 +670,10 @@ def plan_reconcile_text(root: Path, rel: str, text: str, line: int, action: str)
         new_lines = [start_marker(b.diagram_id, expected), *expected]
     elif action == "apply-to-source":
         entry = registry.load(root).lookup().get(b.diagram_id)
+        if entry is not None and entry.format == "drawio-svg":
+            raise ValueError(f"{b.diagram_id} is a draw.io diagram: its block holds only a generated caption and image "
+                             "link, so there is nothing to apply to its source (edit the diagram in draw.io); use "
+                             "Discard manual change to restore the block")
         if entry is None or entry.format != "mermaid-md":
             raise ValueError(f"{b.diagram_id} has no standalone source: an architecture diagram changes only through "
                              "technical-lead's documentation workflow")

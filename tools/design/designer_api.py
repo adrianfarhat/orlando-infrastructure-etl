@@ -37,9 +37,24 @@ Requests (all carry "version": 1 and "op"):
     `source` the resolved source (as `resolve` describes it, null when unknown) and `message`
     the problem `check` reports for that block. Also `blocking`, `conflicts` and `stale` (the
     number of blocks `index` would refresh), as `refresh` reports them. Read only.
-- {"op": "diagram-name", "owner": <feature ID>, "title": ..., "category": ...}
+- {"op": "diagram-name", "owner": <feature ID>, "title": ..., "category": ..., "format": <optional>}
     the repository path `new diagram` would create for these values, and a problem ('' when
-    it can be created). Read only: nothing is created or reserved.
+    it can be created). `format` is mermaid-md (the default) or drawio-svg (a .drawio.svg
+    name, T-97 lane C1). Read only: nothing is created or reserved.
+- {"op": "drawio", "diagram_id": <ID, alias or .drawio.svg path>}
+    a visual diagram (drawio-svg, lane C1): whether it exists and is registered, its decoded
+    root-cell `identity` (fd_diagram_id, fd_feature_id, fd_owner_document), `pages`,
+    `compressed`, `background`, `graph_problems` (E10), `unsafe` (unsafe SVG content, reported,
+    never removed), `identity_problems` (E3), `valid`, `safe`, and the `editor` to open it with
+    (view type hediet.vscode-drawio-text, the pinned extension and version, the offline setting).
+    Read only.
+- {"op": "drawio-info", "path": <a .drawio.svg path>}
+    the same as `drawio` for a file path, which may be unregistered; `problems` lists every
+    reason it is not a valid, safe, consistent visual diagram, and `safe` is a boolean. Read only.
+- {"op": "references", "diagram_id": <ID or alias>}
+    what Retire lists before it asks (diagram library 7.6, R3): {diagram_id, title, format,
+    status, retired (date or null), references: one line each for diagram blocks, created_from
+    links and, for a visual diagram, hand-written image links}. Read only; no lock is taken.
 - {"op": "remove-block", "path": ..., "text": ..., "line": <0-based start-marker line>}
     the edit that removes a diagram block whose diagram was retired (E11), with one adjacent
     blank line; refused for any other block.
@@ -189,10 +204,11 @@ def library(root: Path) -> dict:
     for f in registry.source_files(root):              # unregistered sources: shown with their problem (E5)
         if f.path not in registered and f.path.startswith(FEATURES + "/"):
             unowned.append({"id": f.diagram_id, "aliases": [], "kind": "proposed", "owner": f.feature_id or None,
-                            "path": f.path, "line": 0, "title": f.title, "format": "mermaid-md", "category": None,
+                            "path": f.path, "line": 0, "title": f.title, "format": f.format, "category": None,
                             "status": "unregistered",
                             "problem": f"not registered: run `python -m tools.design registry adopt {f.path} "
-                                       "--category <category>` (E5)"})
+                                       "--category <category>"
+                                       + (" --title <title>" if f.format == "drawio-svg" else "") + "` (E5)"})
 
     def order(entry):
         m = DIAGRAM_ID.match(entry["id"])
@@ -326,7 +342,8 @@ def _describe(ident: str, lookup: dict, known: dict) -> dict | None:
         return {"id": e.diagram_id, "aliases": list(e.aliases), "kind": canonical.kind if canonical else "missing",
                 "format": e.format, "path": e.path, "line": canonical.line if canonical else 0, "title": e.title,
                 "owner": {"kind": e.owner_kind, "ref": e.owner_ref}, "category": e.category, "status": e.status,
-                "editor": "architecture-docs" if e.owner_kind == "document" else "text",
+                "editor": ("architecture-docs" if e.owner_kind == "document" else
+                           "drawio" if e.format == "drawio-svg" else "text"),
                 "problem": canonical.problem if canonical else "cannot be found (E7)"}
     return {"id": ident, "aliases": [], "kind": s.kind, "format": "mermaid-embedded", "path": s.path, "line": s.line,
             "title": s.title, "owner": None, "category": None, "status": "unregistered",
@@ -385,11 +402,13 @@ def blocks(root: Path, rel: str, text: str) -> dict:
             "conflicts": summary["conflicts"], "stale": len(summary["edits"])}
 
 
-def diagram_name(root: Path, owner, title, category) -> dict:
+def diagram_name(root: Path, owner, title, category, fmt="mermaid-md") -> dict:
     """The path `new diagram` would create, and why it cannot be created ('' when it can)."""
-    from . import registry
+    from . import drawio, registry
     from .ids import FEATURE_ID
     try:
+        if fmt not in registry.STANDALONE_FORMATS:
+            raise DesignError(f"the format must be one of {', '.join(registry.STANDALONE_FORMATS)}")
         clean = ownership.validate_title(title)
         if not isinstance(owner, str) or not FEATURE_ID.match(owner):
             raise DesignError(f"the owner must be a feature ID such as FD-0001, not {owner!r}")
@@ -399,7 +418,8 @@ def diagram_name(root: Path, owner, title, category) -> dict:
         spec = next((f.path for f in features if f.feature_id == owner), None)
         if spec is None:
             raise DesignError(f"no feature has the ID {owner}")
-        rel = posixpath.join(posixpath.dirname(spec), "diagrams", ownership.source_name(spec, category, clean))
+        name = (drawio.file_name if fmt == "drawio-svg" else ownership.source_name)(spec, category, clean)
+        rel = posixpath.join(posixpath.dirname(spec), "diagrams", name)
     except DesignError as exc:
         return {"path": "", "problem": str(exc)}
     return {"path": rel, "problem": f"{rel} already exists; choose another name or category" if (root / rel).exists()
@@ -569,7 +589,30 @@ def handle(root: Path, request) -> tuple[dict, int]:
         elif op == "blocks":
             result = blocks(root, _feature_path(root, request.get("path")), _text(request.get("text")))
         elif op == "diagram-name":
-            result = diagram_name(root, request.get("owner"), request.get("title"), request.get("category"))
+            result = diagram_name(root, request.get("owner"), request.get("title"), request.get("category"),
+                                  request.get("format", "mermaid-md"))
+        elif op in ("drawio", "drawio-info"):       # T-97 lane C1: a visual diagram's identity and validation
+            from . import drawio
+            key = "path" if op == "drawio-info" else "diagram_id"
+            did = request.get(key)
+            if not isinstance(did, str) or not did or (op == "drawio-info" and not drawio.is_drawio(did)):
+                raise BadRequest(f"`{key}` must be " + ("a .drawio.svg path" if op == "drawio-info"
+                                                        else "a diagram ID, alias or .drawio.svg path"))
+            try:
+                result = drawio.info(root, did)
+            except DesignError as exc:
+                raise Refused(str(exc)) from None
+        elif op == "references":                    # Retire's list (7.6), read only (lane C1)
+            from . import registry
+            did = request.get("diagram_id")
+            if not isinstance(did, str) or not did:
+                raise BadRequest("`diagram_id` must be a diagram ID or alias")
+            reg = registry.load(root)
+            e = reg.lookup().get(did)
+            if e is None:
+                raise Refused(f"{did} is not in the registry as an ID or an alias (E1)")
+            result = {"diagram_id": e.diagram_id, "title": e.title, "format": e.format, "status": e.status,
+                      "retired": e.retired or None, "references": registry.references(root, e, reg)}
         elif op == "remove-block":
             line = request.get("line")
             if not isinstance(line, int) or isinstance(line, bool):
@@ -602,8 +645,8 @@ def handle(root: Path, request) -> tuple[dict, int]:
             result = _rename_preview(root, request)
         else:
             raise BadRequest(f"unknown op {op!r} (library, insert, refresh, resolve, blocks, diagram-name, "
-                             "remove-block, reconcile, feature-index, affected, transactions, move-plan, moved, "
-                             "rename-preview)")
+                             "drawio, drawio-info, references, remove-block, reconcile, feature-index, affected, "
+                             "transactions, move-plan, moved, rename-preview)")
         return {"version": VERSION, "op": op, "ok": True, **result}, EXIT_OK
     except Refused as exc:
         return {"version": VERSION, "ok": False, "error": {"code": "refused", "message": str(exc)}}, EXIT_REFUSED

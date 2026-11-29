@@ -105,7 +105,7 @@ components:
     docs: []
 
   - id: repo-tooling
-    paths: [".gitignore", "web/.gitignore", "web/tsconfig.json", "web/eslint.config.mjs",
+    paths: [".gitignore", ".gitattributes", "web/.gitignore", "web/tsconfig.json", "web/eslint.config.mjs",
             "web/package-lock.json", "web/README.md", ".vscode/tasks.json"]
     docs: []
 

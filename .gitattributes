@@ -1,0 +1,4 @@
+# Visual diagrams (T-97, draw.io): a readable diff through the opt-in textconv
+# (python -m tools.design setup-git-diff), and never a text merge, which would write conflict
+# markers into the SVG. Scoped to *.drawio.svg only; every other file merges as before.
+*.drawio.svg diff=drawio -merge
