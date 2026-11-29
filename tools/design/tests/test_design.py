@@ -20,6 +20,21 @@ GIT = ["git", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", "-c"
        "-c", "user.email=design-tests@example.invalid", "-c", "commit.gpgsign=false"]
 
 
+# The architecture documents, diagram registry and indexes exactly as at bb716f7 (T-97 M1-0 merged,
+# before the M1 migration), taken with `git show bb716f7:<path>`. Each file carries the suffix
+# ".pre-m1" so no repository-wide Markdown scan reads the copies. Tests that exercise M0 or the M1
+# migration build that state from here, never from the live (migrated) repository.
+PRE_M1 = Path(__file__).resolve().parent / "fixtures" / "pre-m1"
+
+
+def copy_pre_m1(root: Path) -> None:
+    for src in sorted(PRE_M1.rglob("*.pre-m1")):
+        rel = src.relative_to(PRE_M1).as_posix()[:-len(".pre-m1")]
+        target = Path(root) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, target)
+
+
 class Workspace:
     """A temporary repository root with the real templates (and a .git marker or a real repo).
 
@@ -27,19 +42,26 @@ class Workspace:
     docs/architecture/, the designs/ guides and the committed architecture index, so the
     links in generated specifications resolve as they do here. M1 tests that build their
     own docs/architecture/ pass architecture=False. It also copies the diagram registry and
-    the diagram index (T-97 PR A: the architecture diagrams are registered in place, M0)."""
+    the diagram index (T-97 PR A: the architecture diagrams are registered in place, M0).
+    Since the T-97 M1 migration, the architecture documents, registry and indexes come from the
+    pre-M1 fixture (PRE_M1) by default; live=True copies this repository's current state."""
 
-    def __init__(self, real_git: bool = False, folder_name: str = "repo", architecture: bool = True):
+    def __init__(self, real_git: bool = False, folder_name: str = "repo", architecture: bool = True,
+                 live: bool = False):
         self._tmp = tempfile.TemporaryDirectory(prefix="design-test-")
         self.root = Path(self._tmp.name) / folder_name
         (self.root / "designs").mkdir(parents=True)
         shutil.copytree(REPO_ROOT / "designs" / "templates", self.root / "designs" / "templates")
         if architecture:
-            shutil.copytree(REPO_ROOT / "docs" / "architecture", self.root / "docs" / "architecture")
-            for name in ("README.md", "DECISIONS.md", "IMPLEMENTATION_BRIEF.md", "index/architecture-index.md",
-                         "diagrams/registry.yml", "index/diagram-index.md"):
-                (self.root / "designs" / name).parent.mkdir(parents=True, exist_ok=True)
+            for name in ("README.md", "DECISIONS.md", "IMPLEMENTATION_BRIEF.md"):
                 shutil.copy(REPO_ROOT / "designs" / name, self.root / "designs" / name)
+            if live:                                    # this repository's current state (pre- or post-M1)
+                shutil.copytree(REPO_ROOT / "docs" / "architecture", self.root / "docs" / "architecture")
+                for name in ("index/architecture-index.md", "diagrams/registry.yml", "index/diagram-index.md"):
+                    (self.root / "designs" / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(REPO_ROOT / "designs" / name, self.root / "designs" / name)
+            else:                                       # the state before T-97 M1, whatever the live state is
+                copy_pre_m1(self.root)
         # Always a real (empty) Git repository: New Feature reads the committed history to never
         # reuse a retired ID, and refuses without one (T-97 P1-A). real_git is kept for callers.
         self.git("init", "-q")
