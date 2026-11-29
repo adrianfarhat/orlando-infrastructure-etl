@@ -210,9 +210,34 @@ class Counting(unittest.TestCase):
         new_rows = [x for x in new.split("\n") if x.startswith("| `")]
         self.assertEqual(len(new_rows), 14)
         self.assertEqual([x[:x.rindex(" | ")] + " |" for x in new_rows], old_rows)
-        self.assertTrue(all(x.endswith(" | embedded |") for x in new_rows))
+        reg = registry.load(REPO_ROOT).by_id()
+        for row in new_rows:                                # embedded, or (after M1) the standalone source
+            did = re.search(r"\| `(AD-\d{4})` \|", row).group(1)
+            e = reg[did]
+            want = ("embedded" if e.format == "mermaid-embedded" else
+                    f"[{workspace._cell(e.path.rsplit('/', 1)[1])}](../../{e.path})")
+            self.assertTrue(row.endswith(f" | {want} |"), row)
         self.assertEqual([x for x in new.split("\n") if not x.startswith("|")][:9],
                          [x for x in old.split("\n") if not x.startswith("|")][:9])
+
+
+class LiveRepositoryAfterM1(unittest.TestCase):
+    """The live repository after the T-97 M1 migration (read only)."""
+
+    def test_the_14_architecture_diagrams_are_extracted(self):
+        entries = [e for e in registry.load(REPO_ROOT).entries if e.owner_kind == "document"]
+        self.assertEqual([e.diagram_id for e in entries], [f"AD-{n:04d}" for n in range(1, 15)])
+        self.assertEqual({e.format for e in entries}, {"mermaid-md"})
+        self.assertEqual([e for e in registry.load(REPO_ROOT).entries if e.format == "mermaid-embedded"], [])
+        for e in entries:
+            with self.subTest(e.diagram_id):
+                self.assertEqual(e.status, "active")
+                self.assertEqual(e.path, source_path(e.diagram_id))
+                self.assertTrue((REPO_ROOT / e.path).is_file())
+        self.assertEqual(architecture.catalog(architecture.documents(REPO_ROOT)), [])   # no raw block is left
+        rows = architecture.architecture_diagrams(REPO_ROOT)
+        self.assertEqual([(r.format, r.problem, len(r.copies)) for r in rows], [("mermaid-md", "", 1)] * 14)
+        self.assertEqual(architecture_copies.problems(REPO_ROOT), [])
 
 
 class NoWrites(unittest.TestCase):
