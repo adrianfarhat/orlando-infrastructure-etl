@@ -80,3 +80,63 @@ test("with the real design tooling: creates and registers one diagram in a fixtu
                          /already exists; nothing was overwritten/);
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });
+
+// ------------------------------------------------------------------ T-97 lane C2: draw.io diagrams and Retire
+const { retire, retireArgs } = require("../../src/commands");
+
+test("Make New with a format: draw.io adds --format=drawio-svg; Mermaid's arguments are unchanged; other formats are refused", () => {
+  assert.deepEqual(newDiagramArgs({ ...ok, format: "drawio-svg" }),
+                   ["new", "diagram", "--feature=FD-0001", "--title=Pipe flow", "--category=process", "--format=drawio-svg", "--json"]);
+  assert.deepEqual(newDiagramArgs({ ...ok, format: "mermaid-md" }), newDiagramArgs(ok));
+  for (const format of ["dbml", "mermaid-embedded", "drawio-svg --root x", "", null])
+    assert.throws(() => newDiagramArgs({ ...ok, format }), /format must be one of mermaid-md, drawio-svg/, String(format));
+});
+
+test("a draw.io result must be a .drawio.svg and a Mermaid result a .md (the tooling's answer is checked)", async () => {
+  const answer = (p) => fake([null, JSON.stringify({ path: p, diagram_id: "FD-0001-D2", owner: "FD-0001", category: "process", format: "drawio-svg" }), ""]);
+  const made = await newDiagram({ python: "p", root: "r", execFileImpl: answer("designs/features/diagrams/a_process_x.drawio.svg").impl }, { ...ok, format: "drawio-svg" });
+  assert.equal(made.path, "designs/features/diagrams/a_process_x.drawio.svg");
+  await assert.rejects(newDiagram({ python: "p", root: "r", execFileImpl: answer("designs/features/diagrams/a_process_x.md").impl }, { ...ok, format: "drawio-svg" }), /unexpected/);
+  await assert.rejects(newDiagram({ python: "p", root: "r", execFileImpl: answer("designs/features/diagrams/a_process_x.drawio.svg").impl }, ok), /unexpected/);
+});
+
+test("retire arguments: an ID only, --confirm only when asked, --json", () => {
+  assert.deepEqual(retireArgs({ id: "FD-0001-D2" }), ["registry", "retire", "FD-0001-D2", "--json"]);
+  assert.deepEqual(retireArgs({ id: "FD-0001-D2", confirm: true }), ["registry", "retire", "FD-0001-D2", "--confirm", "--json"]);
+  assert.deepEqual(retireArgs({ id: "AD-0013", confirm: "yes" }), ["registry", "retire", "AD-0013", "--json"]);   // only true confirms
+  for (const id of ["FD-0001-D0", "--confirm", "FD-0001-D2 --confirm", "designs/features/x.md", "", undefined])
+    assert.throws(() => retireArgs({ id }), /not a diagram ID/, String(id));
+});
+
+test("retire: lists (exit 1 with JSON) and retires (exit 0); an inconsistent answer is rejected", async () => {
+  const refs = ["designs/features/a.md line 40: diagram block FD-0001-D2"];
+  const listed = fake([Object.assign(new Error("exit 1"), { code: 1 }), JSON.stringify({ diagram_id: "FD-0001-D2", title: "Pipe flow", references: refs, retired: false }), ""]);
+  const l = await retire({ python: "p", root: "r", execFileImpl: listed.impl }, { id: "FD-0001-D2", confirm: false });
+  assert.deepEqual([l.references, l.retired], [refs, false]);
+  assert.deepEqual(listed.calls[0].args.slice(4), ["registry", "retire", "FD-0001-D2", "--json", "--root", "r"]);
+  const done = fake([null, JSON.stringify({ diagram_id: "FD-0001-D2", title: "Pipe flow", references: refs, retired: true, date: "2026-11-28" }), ""]);
+  assert.equal((await retire({ python: "p", root: "r", execFileImpl: done.impl }, { id: "FD-0001-D2", confirm: true })).retired, true);
+  assert.ok(done.calls[0].args.includes("--confirm"));
+  const wrong = fake([null, JSON.stringify({ diagram_id: "FD-0001-D2", references: refs, retired: false }), ""]);    // asked to retire, not retired
+  await assert.rejects(retire({ python: "p", root: "r", execFileImpl: wrong.impl }, { id: "FD-0001-D2", confirm: true }), /unexpected/);
+  const refusedRun = fake([Object.assign(new Error("exit 2"), { code: 2 }), "", "design: error: FD-0001-D2 was already retired on 2026-11-27\n"]);
+  await assert.rejects(retire({ python: "p", root: "r", execFileImpl: refusedRun.impl }, { id: "FD-0001-D2", confirm: true }), /already retired/);
+});
+
+test("retire with a tooling that has no --json: the text answer is used, and only the listed references count", async () => {
+  const calls = [];
+  const impl = (file, args, options, cb) => {
+    calls.push(args);
+    const confirm = args.includes("--confirm");
+    if (args.includes("--json")) return setImmediate(() => cb(Object.assign(new Error("exit 2"), { code: 2 }), "", "usage: ...\ndesign: error: unrecognized arguments: --json\n"));
+    const text = "FD-0001-D2 (Pipe flow) is referenced 1 time(s):\n  designs/features/a.md line 40: diagram block FD-0001-D2\n" +
+                 (confirm ? "retired FD-0001-D2 on 2026-11-28; the references above are now reported (E11).\n" : "nothing was changed: repeat with --confirm\n");
+    setImmediate(() => cb(confirm ? null : Object.assign(new Error("exit 1"), { code: 1 }), text, ""));
+  };
+  const l = await retire({ python: "p", root: "r", execFileImpl: impl }, { id: "FD-0001-D2", confirm: false });
+  assert.deepEqual([l.references, l.retired], [["designs/features/a.md line 40: diagram block FD-0001-D2"], false]);
+  const d = await retire({ python: "p", root: "r", execFileImpl: impl }, { id: "FD-0001-D2", confirm: true });
+  assert.equal(d.retired, true);
+  assert.deepEqual(calls.map((a) => a.slice(4, -2)), [["registry", "retire", "FD-0001-D2", "--json"], ["registry", "retire", "FD-0001-D2"],
+                                                       ["registry", "retire", "FD-0001-D2", "--confirm", "--json"], ["registry", "retire", "FD-0001-D2", "--confirm"]]);
+});

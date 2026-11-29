@@ -93,5 +93,27 @@
     return start < 0 ? null : { start, end };
   }
 
-  return { splitLines, fenceStep, segments, insertionZone };
+  // ------------------------------------------------------------------ visual diagrams (T-97 lane C2)
+  /** The format badge and search words of a library item (diagram library 7.1): a visual diagram is found by
+   *  "draw.io", "drawio" or "visual", a Mermaid one by "mermaid" or "code". */
+  function formatBadge(format) {
+    if (format === "drawio-svg") return { text: "draw.io", cls: "fmt-drawio", words: "draw.io drawio visual svg" };
+    if (format === "mermaid-embedded") return { text: "Mermaid (embedded)", cls: "fmt-mermaid", words: "mermaid code embedded" };
+    return { text: "Mermaid", cls: "fmt-mermaid", words: "mermaid code" };
+  }
+  /** Whether a library item passes the format filter ("all", "mermaid" or "drawio"). */
+  function formatMatches(format, filter) {
+    if (!filter || filter === "all") return true;
+    return filter === "drawio" ? format === "drawio-svg" : format !== "drawio-svg";
+  }
+  const IMAGE_LINE = /^!\[(?:[^\]\\]|\\.)*\]\([^)\s]+\)\s*$/;
+  /** A generated visual block (diagram library 6.6: caption lines, then `![title](path)`): the caption lines without
+   *  the image link, which the webview replaces by the source image itself (6.7). */
+  function visualCaption(lines) {
+    const out = (lines || []).slice();
+    if (out.length && IMAGE_LINE.test(out[out.length - 1])) out.pop();
+    return out;
+  }
+
+  return { splitLines, fenceStep, segments, insertionZone, formatBadge, formatMatches, visualCaption };
 });

@@ -8,7 +8,10 @@ installed extensions (Mark Sharp included) and settings are untouched. Close the
 unload it. Then open a feature with right-click → "Open With…" → "Feature Designer".
 
 --isolated uses the pinned VS Code test build with its own empty profile under
-tools/feature-designer/.toolchain/profile (run bootstrap.py --vscode-test first).
+tools/feature-designer/.toolchain/profile (run bootstrap.py --vscode-test first). Visual
+diagrams need draw.io in that profile: run bootstrap.py --drawio once (the pinned, hash-verified
+version, offline mode, no auto-update). Without --isolated, Feature Designer uses whatever
+draw.io your own VS Code has (it never installs one) and says so when it is missing.
 """
 
 from __future__ import annotations
@@ -54,6 +57,8 @@ def main(argv=None) -> int:
         if not exe.is_file():
             raise SystemExit("dev: run `bootstrap.py --vscode-test` first")
         profile = HERE / ".toolchain" / "profile"
+        if not any((profile / "extensions").glob("hediet.vscode-drawio-*")):
+            print("note: draw.io is not installed in the isolated profile; run bootstrap.py --drawio for visual diagrams")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("VSCODE_", "ELECTRON_", "CHROME_"))}
         subprocess.Popen([str(exe), f"--user-data-dir={profile / 'user'}", f"--extensions-dir={profile / 'extensions'}",
                           "--new-window", *common], env=env, cwd=REPO)

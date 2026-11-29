@@ -138,3 +138,17 @@ body.placing .block > .plus { opacity: 1; color: var(--accent); }
 #strip .strip-row.held { border-left: 3px solid var(--vscode-editorWarning-foreground, #c80); }
 #strip .strip-row.closed { border-left: 3px solid var(--vscode-focusBorder, #08f); }
 #strip .strip-row.moved { border-left: 3px solid var(--vscode-editorWarning-foreground, #c80); }   /* PR B2b-2b: E6 */
+/* T-97 lane C2: visual diagrams (draw.io). The image is the source file, shown only through <img>; a white
+   background is part of the file (diagram library 4), so it keeps its contrast in dark themes. */
+.dg-visual .dg-image { display: block; max-width: 100%; height: auto; margin: 8px 0; border: 1px solid var(--border); }
+.dg-copytext { font-size: 12px; white-space: pre-wrap; overflow-x: auto; }
+.fmt-tag { font-size: 11px; border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; text-transform: none; letter-spacing: 0; }
+.fmt-tag.fmt-drawio { border-color: var(--vscode-charts-orange, #d18616); }
+.gen-label button.retire-diagram { font-size: 11px; padding: 2px 6px; }
+.make-new .format-row { display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 4px 0 8px; }
+.make-new .format-row .k { color: var(--muted); }
+.make-new .dg-formats { display: flex; gap: 12px; flex-wrap: wrap; }
+.make-new .dg-formats label { display: inline-flex; gap: 4px; align-items: center; }
+.make-new .dg-formats label.disabled { color: var(--muted); }
+.lib-search { display: flex; gap: 6px; }
+.lib-search input[type="search"] { flex: 1; }

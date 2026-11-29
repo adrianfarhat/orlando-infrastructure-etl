@@ -25,6 +25,39 @@ exact dependencies from `package-lock.json` with `npm ci --ignore-scripts` into
 both folders are ignored by Git. Add `--vscode-test` to also download the pinned VS Code
 1.146.0 test build (only needed for the automated GUI tests or `dev.py --isolated`).
 
+### draw.io, for visual diagrams (development and test profile only)
+
+Visual diagrams (`.drawio.svg`) are edited in the draw.io extension `hediet.vscode-drawio`,
+**exactly version 1.19.261106065**, the version reviewed for the diagram library
+([diagram-library.md](../../docs/architecture/diagram-library.md) section 10). Until the hands-on
+test of the whole workflow passes, it is installed only in Feature Designer's isolated profile:
+
+```
+.venv\Scripts\python tools\feature-designer\toolchain\bootstrap.py --vscode-test --drawio
+```
+
+`--drawio` runs `toolchain/drawio.py`, which:
+
+- takes the VSIX from `--drawio-vsix FILE`, the `FD_DRAWIO_VSIX` environment variable or
+  `.toolchain/downloads/drawio-1.19.261106065.vsix`, or else downloads it from the Visual Studio
+  Marketplace, and refuses it unless its SHA-256 is
+  `740eb40aa35478782154a8aac9c41f2f5872d9ef473f9c2749ae9b212556d397` (the Marketplace serves it
+  gzip-compressed; the hash is of that file);
+- checks every archive entry (no absolute paths, `..`, drive letters or links; size caps) and that
+  the manifest is exactly `hediet.vscode-drawio` 1.19.261106065 with the `hediet.vscode-drawio-text`
+  editor, then unpacks it into `.toolchain/profile/extensions/` in one rename;
+- sets `"hediet.vscode-drawio.offline": true` and turns extension auto-update and update checks off
+  in `.toolchain/profile/user/User/settings.json` (a settings file with comments is refused, never
+  rewritten);
+- is idempotent (an identical installation is left alone), replaces another draw.io version only
+  if it installed it itself, and refuses any folder of your normal VS Code (`%USERPROFILE%\.vscode`,
+  `%APPDATA%\Code`).
+
+Run it on its own with other targets, as the GUI tests do:
+`toolchain\drawio.py --vsix FILE --extensions-dir DIR --user-data-dir DIR` (add `--download` to
+allow the Marketplace). Then use `dev.py --isolated`. Feature Designer itself **never installs,
+upgrades or configures** draw.io: it only reads the installed version and the offline setting.
+
 ## Open it (development mode)
 
 ```
@@ -64,6 +97,47 @@ Then open a feature: right-click it in the Explorer → **Open With…** → **F
     **Add Existing Diagram…**: click **+** where it should go and it is preselected.
 
   Insertions are one undoable edit, below the block you hovered. Nothing is saved until you save.
+- **Visual diagrams (draw.io).** In **Make New Diagram…** choose the format: **Mermaid
+  (code-first)**, **draw.io (visual)**, or DBML (shown as "later"; not available). A draw.io
+  diagram is created by `python -m tools.design new diagram --format drawio-svg` as one
+  `.drawio.svg` (one page, white background, its stable ID on the diagram's root cell, visible in
+  draw.io's Edit Data), registered, placed here, and opened in draw.io **beside** the view. Draw,
+  move, connect, edit text and styles there, and save with Ctrl+S: draw.io writes the file, and
+  every Feature Designer view redraws its image at once. No Markdown is written for that, because
+  the block's image link points at the source itself; the block changes only when the diagram's
+  title or path changes.
+  - The block shows a caption (title linked to the source, stable ID, "generated image link; edit
+    the diagram in draw.io, not this block") and the image **from the source file** (an `<img>`,
+    never inline SVG; webview URI with `?v=<mtime>` so a save is always shown). The view may read
+    only `designs/` of the repository; its content security policy is unchanged.
+  - Instead of the image, a placeholder says why when the source is missing (E7), not a valid
+    one-page draw.io diagram (E10), or contains content not allowed in an image (for example a
+    script, reported and never removed). A retired diagram shows the retired notice.
+  - **Edit Diagram (✎)** on a draw.io block opens the authoritative `.drawio.svg` in draw.io
+    beside the view; a diagram owned by another feature opens that one file (reuse never copies).
+    Nothing opens, with a message saying why, when the file is missing, retired, invalid or
+    unsafe; when draw.io is not installed (the message gives the `bootstrap.py --drawio` command);
+    or when draw.io is set to online mode (**R1**): `hediet.vscode-drawio.offline` must be `true`,
+    because online mode loads the editor from diagrams.net. Fix: Settings → search "drawio
+    offline" → tick "Offline" (and remove any workspace setting that turns it off). Make New still
+    creates and places the diagram in that case; only opening is refused.
+  - A draw.io version other than 1.19.261106065 gets a warning ("Reviewed with 1.19.261106065;
+    you have X. Layout and metadata preservation were verified only for the reviewed version.")
+    with **Open anyway** / Cancel, once per session and version (V4); it is never refused.
+  - In **Add Existing Diagram…** every diagram has a format badge (Mermaid, draw.io); the format
+    filter next to the search narrows the list, and "draw.io", "drawio" or "visual" in the search
+    finds visual diagrams.
+  - **Renames** of `.drawio.svg` sources in the Explorer get the same one prompt per batch as
+    Mermaid sources (below); after **Update the registry** the images are shown from the new path.
+- **Retire…** on a feature-owned diagram's block (or **Feature Designer: Retire Diagram…**) lists
+  every reference to it (diagram blocks, `created_from` links, and, where the tooling reports them,
+  hand-written links; open documents with unsaved changes are named too) in a modal; only
+  **Retire** retires it, through `python -m tools.design registry retire --confirm` (the registry
+  only: status retired with the date; the file is kept, and the ID is never issued again). The
+  references are listed again just before, and the modal is shown again if they changed. Remaining
+  references show the retired-diagram notice with Remove reference. It works for both formats.
+  Architecture (document-owned) diagrams are refused here with a message: they are retired only through
+  technical-lead's documentation workflow (decision accepted for T-97 lane C2, 2026-11-28).
 - **Save** as usual (Ctrl+S). When a feature open in Feature Designer is saved,
   `designs/index/feature-index.md` (its Diagrams column) and `designs/index/diagram-index.md`
   (its Used by column) are brought up to date from the saved files, exactly as
@@ -262,6 +336,24 @@ tools\feature-designer\.toolchain\node-v26.13.0-win-x64\node tools\feature-desig
 interoperability checks. It drives VS Code over debugging port 9341; set `FD_GUI_PORT` to another
 port when a second copy runs at the same time, for example from another worktree.)
 
+The draw.io GUI test drives the real draw.io editor (its webview, over the same debugging
+connection): Make New → draw.io; shapes, a move, a connection, text and a style; save; the
+re-rendered block; close and reopen; reuse in a second document; an external change; an
+Explorer rename; the missing, invalid, unsafe and retired placeholders; Retire for both formats;
+R1 and the version warning; a session without draw.io; and every network request the webviews
+make (none may leave the machine). It installs the pinned VSIX into its throw-away profile with
+`toolchain/drawio.py`:
+
+```
+$env:FD_DRAWIO_VSIX = "<path to drawio-1.19.261106065.vsix>"
+tools\feature-designer\.toolchain\node-v26.13.0-win-x64\node tools\feature-designer\test\gui\drawio-e2e.js
+.venv\Scripts\python -m unittest discover -s tools\feature-designer\test\toolchain
+```
+
+Its evidence (results JSON, screenshots, the network record, the log) is in
+`test/gui/.run/evidence-drawio/`. `FD_GUI_TOOLING` (test only) can point the fixture at design
+tooling that is not merged yet.
+
 The unit tests cover edit application (identical to the Python side, CRLF, end of file,
 stale edits refused), the Python process (restart, timeout, no orphan process) and the
 interpreter rules. The GUI test runs the pinned VS Code test build with an isolated profile
@@ -277,6 +369,10 @@ pointer and keyboard input, and loads a small test-only helper extension
 - `src/edits.js` — applies the tooling's proposed edits only to the exact text they were
   computed from (SHA-256 and line count); otherwise the edit is refused as stale.
 - `src/python.js` — interpreter selection (machine-level setting, confirmed suggestion).
+- `src/drawio.js` — visual diagrams (pure rules): format routing, the draw.io checks (installed,
+  R1 offline, V4 version warning), placeholders, image URIs with `?v=<mtime>`, Retire's listing.
+- `src/webview.js` — the view's content security policy and resource roots (pure; tested).
+- `toolchain/drawio.py` — installs the pinned draw.io into the isolated profile only (above).
 - `src/renames.js` — renames of diagram sources (PR B2b-2b): the pre-rename snapshot, the one
   prompt per batch, the moved-sources strip row; writes only through `src/commands.js`
   (`registry adopt-moves`, `registry move-back`).

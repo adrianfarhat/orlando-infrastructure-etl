@@ -19,6 +19,10 @@ const PY = testPython();
 // FD_GUI_PORT: another worktree's suite may run at the same time; each run needs its own debugging port
 const PORT = Number(process.env.FD_GUI_PORT) || 9341;
 const MARK_SHARP = path.join(os.homedir(), ".vscode", "extensions", "jonathan-yeung.mark-sharp-1.13.0");
+// T-97 lane C2 (test only): FD_GUI_TOOLING names a folder whose tools/design (and designs/templates files) replace the
+// working copy's in the fixture, to run the draw.io steps against design tooling that is not merged yet. Unset: unchanged.
+const TOOLING = process.env.FD_GUI_TOOLING || "";
+const DRAWIO_SCRIPT = path.join(EXT, "toolchain", "drawio.py");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function git(...args) {
@@ -36,6 +40,12 @@ function fixture() {
   for (const rel of ["tools/design", "docs/architecture", "designs/templates", "designs/index/architecture-index.md",
                      "designs/index/diagram-index.md", "designs/diagrams/registry.yml",
                      "designs/README.md", "designs/DECISIONS.md", "designs/IMPLEMENTATION_BRIEF.md"]) copy(rel);
+  if (TOOLING) {                                                                   // see FD_GUI_TOOLING above
+    fs.rmSync(path.join(WS, "tools", "design"), { recursive: true, force: true });
+    for (const rel of ["tools/design", "designs/templates", ".gitattributes"])
+      if (fs.existsSync(path.join(TOOLING, rel)))
+        fs.cpSync(path.join(TOOLING, rel), path.join(WS, rel), { recursive: true, filter: (src) => !/__pycache__|\.pyc$/.test(src) });
+  }
   git("init", "-q"); git("add", "-A"); git("commit", "-qm", "fixture baseline");
   design("new", "feature", "--name", "Road pipe intersections");
   design("new", "feature", "--name", "Condition analysis");
@@ -79,8 +89,18 @@ function getJson(url) {
   return new Promise((res, rej) => http.get(url, (r) => { let b = ""; r.on("data", (d) => (b += d)); r.on("end", () => { try { res(JSON.parse(b)); } catch (e) { rej(e); } }); }).on("error", rej));
 }
 
-async function launch({ trust = false, markSharp = true } = {}) {
+/** T-97 lane C2: the pinned draw.io VSIX (FD_DRAWIO_VSIX) installed into this run's throw-away profile by the toolchain
+ *  script itself (toolchain/drawio.py: hash-verified, offline mode, no auto-update). Never into a normal profile. */
+function installDrawio(prof) {
+  const vsix = process.env.FD_DRAWIO_VSIX;
+  if (!vsix) throw new Error("set FD_DRAWIO_VSIX to the pinned draw.io VSIX (drawio-1.19.261106065.vsix)");
+  return execFileSync(PY, ["-B", DRAWIO_SCRIPT, "--vsix", vsix, "--extensions-dir", prof.exts, "--user-data-dir", prof.user],
+                      { encoding: "utf8", env: { ...process.env, FD_DRAWIO_VSIX: "" } });
+}
+
+async function launch({ trust = false, markSharp = true, drawio = false } = {}) {
   const prof = profile({ trust, markSharp });
+  const drawioLog = drawio ? installDrawio(prof) : "";
   fs.rmSync(CMD, { recursive: true, force: true }); fs.mkdirSync(CMD, { recursive: true });
   const args = [WS, `--extensionDevelopmentPath=${EXT}`, `--extensionDevelopmentPath=${HELPER}`,
     `--user-data-dir=${prof.user}`, `--extensions-dir=${prof.exts}`, "--skip-release-notes", "--skip-welcome",
@@ -99,7 +119,10 @@ async function launch({ trust = false, markSharp = true } = {}) {
   }
   if (!page) throw new Error("no workbench window");
   await page.waitForSelector(".monaco-workbench", { timeout: 60000 });
-  const app = { proc, browser, page, markSharp: prof.markSharpCopied, seq: 0, events: [] };
+  const app = { proc, browser, page, markSharp: prof.markSharpCopied, seq: 0, events: [], drawioLog, net: [] };
+  // every request any frame of the window makes (T-97 lane C2: draw.io and Feature Designer must stay local)
+  const recordRequest = (r) => { let frame = ""; try { frame = r.frame().url(); } catch { /* detached */ } app.net.push({ url: r.url(), frame, time: Date.now() }); };
+  for (const ctx of browser.contexts()) ctx.on("request", recordRequest);
   // What ended a window that disappears during a run (the process exited, the renderer crashed, the page closed).
   const note = (what) => app.events.push(`${new Date().toISOString()} ${what}`);
   proc.on("exit", (code, signal) => note(`VS Code process exited (code ${code}, signal ${signal})`));

@@ -465,7 +465,8 @@ function activate(context, d) {
   deps = d;
   let timer = null;
   const soon = () => { clearTimeout(timer); timer = setTimeout(() => { for (const r of roots()) refreshMoved(r).catch(() => {}); }, 700); };
-  const watchers = ["**/designs/**/*.md", "**/designs/diagrams/registry.yml"].map((g) => vscode.workspace.createFileSystemWatcher(g));
+  // both source formats (G12; T-97 lane C2): a .drawio.svg moved outside VS Code is found like a Mermaid source
+  const watchers = ["**/designs/**/*.md", "**/designs/**/*.drawio.svg", "**/designs/diagrams/registry.yml"].map((g) => vscode.workspace.createFileSystemWatcher(g));
   context.subscriptions.push(
     vscode.workspace.onWillRenameFiles(onWillRename),
     vscode.workspace.onDidRenameFiles(onDidRename),

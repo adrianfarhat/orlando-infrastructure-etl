@@ -1,6 +1,6 @@
 """Set up Feature Designer's isolated development toolchain (T-97, decision Q2/P2-C).
 
-    .venv\\Scripts\\python tools\\feature-designer\\toolchain\\bootstrap.py [--vscode-test]
+    .venv\\Scripts\\python tools\\feature-designer\\toolchain\\bootstrap.py [--vscode-test] [--drawio [--drawio-vsix FILE]]
 
 - Downloads the pinned portable Node.js (26.13.0, Windows x64) into
   tools/feature-designer/.toolchain/ and checks it against the SHA-256 published by
@@ -10,7 +10,12 @@
 - With --vscode-test, also downloads the pinned VS Code 1.146.0 test build into
   tools/feature-designer/.vscode-test/ (only needed for the automated GUI tests or
   `dev.py --isolated`).
-All three folders are ignored by Git. Run it again at any time; finished steps are skipped.
+- With --drawio (T-97 lane C2), also installs the pinned draw.io extension (hediet.vscode-drawio
+  1.19.261106065, SHA-256 verified) into the isolated `dev.py --isolated` profile only, with
+  `hediet.vscode-drawio.offline: true` and extension updates off (toolchain/drawio.py). The VSIX is
+  taken from --drawio-vsix, FD_DRAWIO_VSIX or the cached download, or else fetched from the Visual
+  Studio Marketplace and verified. Never installed into your normal VS Code.
+All these folders are ignored by Git. Run it again at any time; finished steps are skipped.
 """
 
 from __future__ import annotations
@@ -110,12 +115,24 @@ def vscode_test(node: Path) -> Path:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--vscode-test", action="store_true", help="also download the VS Code test build")
+    parser.add_argument("--drawio", action="store_true", help="also install the pinned draw.io extension into the isolated "
+                                                              "dev.py --isolated profile (toolchain/drawio.py)")
+    parser.add_argument("--drawio-vsix", help="the pinned draw.io VSIX to install (default: FD_DRAWIO_VSIX, the cached "
+                                              "download, or the Visual Studio Marketplace)")
     args = parser.parse_args(argv)
     node = ensure_node()
     npm_ci(node)
     if args.vscode_test:
         vscode_test(node)
-    print("done: nothing was installed outside tools/feature-designer/ (.toolchain, node_modules, .vscode-test)")
+    if args.drawio:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import drawio                                       # noqa: E402 (same folder)
+        try:
+            drawio.install(args.drawio_vsix, download=True)
+        except drawio.InstallError as exc:
+            raise SystemExit(f"bootstrap: draw.io: {exc}") from None
+    print("done: nothing was installed outside tools/feature-designer/ (.toolchain, node_modules, .vscode-test)"
+          + ("; draw.io only in the isolated profile .toolchain/profile" if args.drawio else ""))
     return 0
 
 

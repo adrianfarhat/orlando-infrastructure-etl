@@ -24,7 +24,7 @@ const bridges = new Map();                       // repository root -> Bridge
 const panels = new Map();                        // document uri -> Set<WebviewPanel>
 const acknowledged = new Set();                  // document uris whose "also open elsewhere" warning was accepted
 // Fault injection for the automated tests only (see activate): nothing here is set in normal use.
-const testFaults = { failNextInsertion: false, failNextReconcileDocument: false, autoRefreshDelayMs: 0 };
+const testFaults = { failNextInsertion: false, failNextReconcileDocument: false, autoRefreshDelayMs: 0, drawioVersion: "" };
 const storm = new sync.StormGuard();             // C5: many sources changed at once
 const busy = new Set();                          // document uris being reconciled: never refreshed meanwhile
 let recoveryDir = null;                          // durable records of Apply to source until it completes (C3)
@@ -33,6 +33,11 @@ const updates = require("./updates");            // PR B2b-1: closed documents a
 let upd = null;
 const renames = require("./renames");            // PR B2b-2b: renames of diagram sources (one prompt per batch; E6 row)
 let ren = null;
+const webviewRules = require("./webview");       // the CSP and resource roots (pure; test/unit/webview.test.js)
+const drawio = require("./drawio");              // T-97 lane C2: visual diagrams (draw.io) — routing, R1, V4, images, Retire
+const versionWarnings = new drawio.VersionWarnings();
+const visualCache = new Map();                   // "<root>|<path>|<mtime>|<size>" -> the `drawio` answer (validation of a file)
+let drawioOp = true;                             // false once the tooling says it has no `drawio` operation (then: resolve only)
 
 const log = (s) => output && output.appendLine(`${new Date().toISOString()} ${s}`);
 
@@ -118,9 +123,76 @@ async function confirmOtherEditors(document, action) {
   return true;
 }
 
-/** Open a diagram's authoritative source at its Mermaid block (Edit Diagram). Never opens a diagram with a problem. */
+/** A visual source's validation (the designer `drawio` operation; read only), or null when the tooling has no such
+ *  operation (then only `resolve` is checked). Cached per file revision. */
+async function drawioInfo(root, rel, prompt = true) {
+  if (!drawioOp) return null;
+  let st;
+  try { st = fs.statSync(path.join(root, ...rel.split("/"))); } catch { st = null; }
+  const key = `${root}|${rel}|${st ? `${st.mtimeMs}|${st.size}` : "missing"}`;
+  if (visualCache.has(key)) return visualCache.get(key);
+  let info;
+  try { info = await ask(root, "drawio", { diagram_id: rel }, prompt); }
+  catch (err) {
+    if (/unknown op/.test(String(err.message))) { drawioOp = false; log("[drawio] the design tooling has no `drawio` operation; files are checked by resolve only"); return null; }
+    if (err.refused) info = { exists: st !== null, problem: String(err.message), valid: false };
+    else throw err;
+  }
+  if (visualCache.size > 200) visualCache.delete(visualCache.keys().next().value);
+  visualCache.set(key, info);
+  return info;
+}
+
+/** The draw.io extension as Feature Designer sees it (it only reads the version and the effective offline setting). */
+function drawioState() {
+  const ext = vscode.extensions.getExtension(drawio.EXTENSION_ID);
+  const fake = testFaults.drawioVersion;                 // the automated tests only (fakeDrawioVersion)
+  const extension = ext ? { version: fake || (ext.packageJSON && ext.packageJSON.version) || "" } : null;
+  const offline = vscode.workspace.getConfiguration(drawio.OFFLINE_SECTION).get(drawio.OFFLINE_KEY);
+  return { extension, offline };
+}
+
+/** R1, V4 and the missing extension (diagram library 10): true when draw.io may be opened now. Never installs anything. */
+async function drawioMayOpen() {
+  const a = drawio.availability(drawioState());
+  if (!a.ok) {
+    log(`[drawio] not opened: ${a.problem}`);
+    const settings = "Open Settings";
+    vscode.window.showErrorMessage(a.message, ...(a.problem === "online" ? [settings] : []))
+      .then((x) => { if (x === settings) vscode.commands.executeCommand("workbench.action.openSettings", drawio.OFFLINE_SETTING); });
+    return false;
+  }
+  if (a.warn && versionWarnings.needs(a.warn) === "ask") {
+    const open = "Open anyway";
+    const answer = await vscode.window.showWarningMessage(drawio.versionMessage(a.warn), { modal: true }, open);
+    log(`[drawio] version ${a.warn}: ${answer === open ? "opened anyway" : "cancelled"}`);
+    if (!versionWarnings.answer(a.warn, answer === open)) return false;
+  }
+  return true;
+}
+
+/** Edit Diagram for a visual diagram: its authoritative .drawio.svg in the pinned draw.io beside the document (7.3).
+ *  A missing, retired, invalid or unsafe file, a missing extension or online mode: a message, and nothing opened. */
+async function openDrawio(root, r) {
+  const rel = String(r.path || "");
+  const target = path.resolve(root, ...rel.split("/"));
+  if (!target.startsWith(root + path.sep) || !drawio.isDrawioPath(rel)) throw refused(`Diagram ${r.id} cannot be opened: its source ${rel} is not a .drawio.svg in the repository`);
+  const problem = drawio.openProblem(r, await drawioInfo(root, rel));
+  if (problem) throw refused(`Diagram ${r.id} cannot be opened: ${problem}. Nothing was opened.`);
+  if (!(await drawioMayOpen())) return false;
+  await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(target), drawio.VIEW_TYPE,
+                                       { viewColumn: vscode.ViewColumn.Beside, preview: false });
+  if (r.editor === "architecture-docs")
+    vscode.window.showInformationMessage(`${r.id} is an architecture diagram (${rel}). Changes to it go through technical-lead's documentation workflow.`);
+  log(`[edit] ${r.id} → ${rel} (draw.io)`);
+  return true;
+}
+
+/** Open a diagram's authoritative source in its format's editor (Edit Diagram, 7.3): draw.io for a .drawio.svg, the text
+ *  editor at the Mermaid block otherwise. Never opens a diagram with a problem. `r.opened` says whether an editor opened. */
 async function openSource(root, id) {
   const r = await ask(root, "resolve", { diagram_id: id });
+  if (drawio.editorFor(r) === "drawio") return { ...r, opened: await openDrawio(root, r) };
   if (r.problem) { const e = new Error(`Diagram ${id} cannot be opened: it ${r.problem}`); e.refused = true; throw e; }
   const target = path.resolve(root, ...String(r.path).split("/"));
   if (!target.startsWith(root + path.sep)) throw new Error("the diagram source is outside the repository");
@@ -131,7 +203,7 @@ async function openSource(root, id) {
     vscode.window.showInformationMessage(`${r.id} is an architecture diagram in ${r.path}. Changes to it go through ` +
       "technical-lead's documentation workflow; Feature Designer never writes under docs/architecture/.");
   log(`[edit] ${id} → ${r.path}:${r.line}`);
-  return r;
+  return { ...r, opened: true };
 }
 
 const sha256Bytes = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -354,7 +426,11 @@ class DesignerEditor {
     if (!panels.has(key)) panels.set(key, new Set());
     panels.get(key).add(panel);
     const ext = this.context.extensionUri;
-    const roots = [vscode.Uri.joinPath(ext, "media"), ...["markdown-it", "dompurify", "mermaid"].map((m) => vscode.Uri.joinPath(ext, "node_modules", m, "dist"))];
+    // Visual diagrams (6.7): the images are read from the repository's designs/ folder only (webview resources are
+    // read-only); nothing else of the repository can be loaded by the view.
+    let repo = null;
+    try { repo = rootOf(document.uri); } catch { /* not a repository: no images */ }
+    const roots = webviewRules.resourceRoots(ext.fsPath, repo).map((p) => vscode.Uri.file(p));
     panel.webview.options = { enableScripts: true, enableCommandUris: false, localResourceRoots: roots };
     panel.webview.html = html(panel.webview, ext);
     let timer = null, checkTimer = null;
@@ -373,6 +449,7 @@ class DesignerEditor {
       try {
         const root = rootOf(document.uri);
         const r = await ask(root, "blocks", { path: relPath(root, document.uri), text }, false);
+        await decorateVisual(root, panel.webview, r.blocks);           // draw.io: the image from its source (6.7)
         panel.webview.postMessage({ type: "blocks", version, blocks: r.blocks });
         panel.webview.postMessage({ type: "generated", stale: r.stale, blocking: r.blocking, conflicts: r.conflicts });
         if (r.stale || r.blocking.length || r.conflicts.length) log(`[generated] ${relPath(root, document.uri)}: ${r.stale} stale block(s), ${r.conflicts.length} conflict(s), ${r.blocking.length} problem(s)`);
@@ -521,10 +598,15 @@ class DesignerEditor {
         if (typeof msg.id !== "string" || !msg.id) return;
         await openSource(root, msg.id);
         return;
+      case "retireDiagram":                          // diagram library 7.6 (R3): references listed, then a modal confirmation
+        if (typeof msg.id !== "string" || !msg.id) return;
+        await retireDiagram(root, msg.id);
+        return;
       case "previewName": {                           // Make New: the file name `new diagram` would create (read only)
         if (!Number.isInteger(msg.seq)) return;
+        if (msg.format !== undefined && !drawio.MAKE_NEW_VALUES.includes(msg.format)) return;
         let r;
-        try { r = await ask(root, "diagram-name", { owner: msg.owner, title: msg.title, category: msg.category }); }
+        try { r = await ask(root, "diagram-name", { owner: msg.owner, title: msg.title, category: msg.category, ...(msg.format ? { format: msg.format } : {}) }); }
         catch (err) { r = { path: "", problem: String(err.message || err) }; }
         panel.webview.postMessage({ type: "name", seq: msg.seq, path: r.path, problem: r.problem });
         return;
@@ -534,9 +616,10 @@ class DesignerEditor {
         if (msg.version !== document.version) throw new StaleEditError("the document changed; nothing was created (try again)");
         if (!(await confirmOtherEditors(document, "Create and Insert"))) return;
         if (document.version !== msg.version) throw new StaleEditError("the document changed while you confirmed; nothing was created (try again)");
+        if (msg.format !== undefined && !drawio.MAKE_NEW_VALUES.includes(msg.format)) return;
         const bridge = await bridgeFor(root);
         const made = await commands.newDiagram({ python: bridge.python, root },
-                                               { owner: msg.owner, title: msg.title, category: msg.category });
+                                               { owner: msg.owner, title: msg.title, category: msg.category, format: msg.format || "mermaid-md" });
         log(`[new] ${made.diagram_id} created and registered: ${made.path}`);
         let failure = "";                             // from here the diagram exists: never report "nothing was created"
         try {
@@ -557,8 +640,13 @@ class DesignerEditor {
           return;
         }
         log(`[insert] ${rel}: ${made.diagram_id} before line ${msg.at + 1}`);
-        panel.webview.postMessage({ type: "created", id: made.diagram_id, path: made.path });
-        await openSource(root, made.diagram_id).catch((err) => log(`[edit] ${err.message}`));
+        // 7.2 step 5: open the source in its editor (draw.io beside the document; R1 refuses only the opening, never the creation)
+        const opened = await openSource(root, made.diagram_id).then((x) => !!x.opened, (err) => {
+          log(`[edit] ${err.message}`);
+          vscode.window.showWarningMessage(`${made.diagram_id} was created and placed, but its source was not opened: ${err.message}`);
+          return false;
+        });
+        panel.webview.postMessage({ type: "created", id: made.diagram_id, path: made.path, format: msg.format || "mermaid-md", opened });
         return;
       }
       case "removeBlock": {                           // decision B7: a retired diagram's reference, by the user's click
@@ -587,6 +675,74 @@ class DesignerEditor {
         return;
     }
   }
+}
+
+/** Each visual block (drawio-svg) gets `visual`: its image's webview address with `?v=<mtime>` (6.7), or the placeholder
+ *  state (missing, invalid, unsafe) and why. The image is the source file itself, shown only through <img>. */
+async function decorateVisual(root, webview, blocks) {
+  for (const b of blocks || []) {
+    const src = b.source;
+    if (!src || src.format !== drawio.FORMATS.drawio || !["current", "fingerprint", "empty", "outdated", "conflict"].includes(b.state)) continue;
+    const rel = String(src.path || "");
+    if (!drawio.inImageRoot(rel)) { b.visual = { state: "invalid", message: `its source ${rel} is not a .drawio.svg under designs/, so it is not shown` }; continue; }
+    const file = path.join(root, ...rel.split("/"));
+    let st = null;
+    try { st = fs.statSync(file); } catch { /* reported below */ }
+    if (!st || !st.isFile()) { b.visual = { state: "missing", message: `its source ${rel} does not exist (E7)` }; continue; }
+    let info = null;
+    try { info = await drawioInfo(root, rel, false); } catch (err) { log(`[drawio] ${rel} not checked: ${err.message}`); }
+    const state = drawio.visualState(info);
+    if (state) { b.visual = { state, message: drawio.openProblem({ id: src.id, path: rel, status: "active", problem: "" }, info) }; continue; }
+    b.visual = { state: "", uri: drawio.versioned(webview.asWebviewUri(vscode.Uri.file(file)), st.mtimeMs), mtime: Math.floor(st.mtimeMs),
+                 checked: !!info };
+  }
+}
+
+/** Unsaved open feature documents whose text holds a block for `id` (the tooling reads the files on disk). */
+function unsavedReferences(root, id) {
+  return vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === "file").map((d) => ({ d, rel: relPath(root, d.uri) }))
+    .filter(({ d, rel }) => rel.startsWith("designs/features/") && d.getText().includes(markerOf(id).trimEnd()))
+    .map(({ rel }) => `${rel} (unsaved changes: its saved file is what is listed above)`);
+}
+
+/** Retire (diagram library 7.6, R3): every reference is listed in a modal; only "Retire" retires it, through
+ *  `registry retire --confirm` (the registry only; the file is kept). Listed again just before, so the confirmed list is
+ *  the current one. Document-owned (architecture) diagrams are retired only through technical-lead's workflow. */
+async function retireDiagram(root, id) {
+  const r = await ask(root, "resolve", { diagram_id: id });
+  if (r.owner && r.owner.kind === "document")
+    throw refused(`${r.id} is an architecture diagram: it is retired only through technical-lead's documentation workflow ` +
+                  "(python -m tools.design registry retire). Nothing was changed.");
+  if (r.status === "retired") { vscode.window.showInformationMessage(`${r.id} is already retired.`); return false; }
+  const bridge = await bridgeFor(root);
+  const opts = { python: bridge.python, root };
+  // the read-only `references` operation (no lock); a tooling without it: `registry retire --json` without --confirm
+  const list = async () => {
+    try { const x = await ask(root, "references", { diagram_id: r.id }); if (Array.isArray(x.references)) return { title: x.title || "", references: x.references }; }
+    catch (err) { if (!/unknown op/.test(String(err.message))) throw err; }
+    return commands.retire(opts, { id: r.id, confirm: false });
+  };
+  let listed = await list();
+  for (let round = 0; ; round++) {
+    const model = drawio.retireModel({ id: r.id, title: r.title || listed.title, format: r.format, refs: listed.references });
+    const unsaved = unsavedReferences(root, r.id);
+    const detail = unsaved.length ? `${model.detail}\n\nAlso open with unsaved changes:\n${unsaved.map((u) => `  - ${u}`).join("\n")}` : model.detail;
+    log(`[retire] ${r.id}: ${listed.references.length} reference(s) listed`);
+    const answer = await vscode.window.showWarningMessage(round ? `The references changed. ${model.message}` : model.message,
+                                                         { modal: true, detail }, model.confirm);
+    if (answer !== model.confirm) { log(`[retire] ${r.id}: cancelled; nothing was changed`); return false; }
+    const again = await list();
+    if (JSON.stringify(again.references) === JSON.stringify(listed.references)) break;
+    if (round >= 2) throw refused(`The references to ${r.id} keep changing; nothing was retired. Try again.`);
+    listed = again;
+  }
+  const done = await commands.retire(opts, { id: r.id, confirm: true });
+  log(`[retire] ${r.id}: retired (${done.references.length} reference(s) now show the retired-diagram notice)`);
+  vscode.window.showInformationMessage(`Retired ${r.id}. Its ID is never issued again and its file was kept. ` +
+    (done.references.length ? `${done.references.length} reference(s) now show a retired-diagram notice (Remove reference removes one).`
+                            : "No document referenced it."));
+  for (const set of panels.values()) for (const p of set) if (p.updateBlocks) p.updateBlocks();
+  return true;
 }
 
 /** Discard manual change, or Apply to source (C3). Both are planned again on the current text and
@@ -724,8 +880,7 @@ function restrictedHtml(nowTrusted) {
 function html(webview, ext) {
   const nonce = crypto.randomBytes(18).toString("base64");
   const uri = (...p) => webview.asWebviewUri(vscode.Uri.joinPath(ext, ...p));
-  const csp = [`default-src 'none'`, `img-src ${webview.cspSource} data:`, `style-src ${webview.cspSource} 'unsafe-inline'`,
-               `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `base-uri 'none'`, `form-action 'none'`].join("; ");
+  const csp = webviewRules.contentSecurityPolicy(webview.cspSource, nonce);   // unchanged by visual diagrams (6.7)
   const scripts = [uri("node_modules", "markdown-it", "dist", "markdown-it.min.js"), uri("node_modules", "dompurify", "dist", "purify.min.js"),
                    uri("node_modules", "mermaid", "dist", "mermaid.min.js"), uri("media", "core.js")];
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
@@ -781,6 +936,19 @@ function activate(context) {
       bridges.clear();
       log(`[python] saved featureDesigner.${SETTING} = ${picked}`);
     }),
+    vscode.commands.registerCommand("featureDesigner.retireDiagram", async () => {   // 7.6 from the Command Palette
+      const folder = (vscode.workspace.workspaceFolders || [])[0];
+      if (!folder) { vscode.window.showInformationMessage("Open the repository folder first."); return; }
+      try {
+        const root = rootOf(folder.uri);
+        const lib = await ask(root, "library", {});
+        const items = [];
+        for (const g of lib.features || []) for (const x of g.diagrams || []) if (x.status === "active")
+          items.push({ label: `${x.id} ${x.title}`, description: `${drawio.formatLabel(x.format)} · owned by ${g.feature_id}`, detail: x.path, id: x.id });
+        const pick = await vscode.window.showQuickPick(items, { placeHolder: "Retire which diagram? Its references are listed before anything changes." });
+        if (pick) await retireDiagram(root, pick.id);
+      } catch (err) { vscode.window.showErrorMessage(`Feature Designer: ${err.message}`); }
+    }),
     vscode.workspace.onDidSaveTextDocument((doc) => syncFeatureIndex(doc).catch((err) => log(`[index] ${err.stack || err}`))),
     ...sourceWatchers(),
     vscode.workspace.onDidChangeConfiguration((e) => {          // a new interpreter: start a new process next time
@@ -807,6 +975,9 @@ function activate(context) {
     // design tooling (DESIGN_TEST_FAULT, read by tools/design/transactions.py only for the named repository).
     updates: upd,
     renames: ren,                                       // PR B2b-2b: the E6 row (note) and pending snapshots
+    // T-97 lane C2: what Feature Designer reads of draw.io, and a reported version other than the installed one (V4)
+    drawioState: () => drawioState(),
+    fakeDrawioVersion: (v) => { if (!process.env.FD_TEST_CMD_DIR) return false; testFaults.drawioVersion = typeof v === "string" ? v : ""; return true; },
     setDesignFault: (point, root, mode) => {
       if (!process.env.FD_TEST_CMD_DIR) return false;    // only under the GUI test launcher
       if (point) { process.env.DESIGN_TEST_FAULT = point; process.env.DESIGN_TEST_FAULT_ROOT = root; if (mode) process.env.DESIGN_TEST_FAULT_MODE = mode; else delete process.env.DESIGN_TEST_FAULT_MODE; }
@@ -824,7 +995,9 @@ function sourceWatchers() {
     clearTimeout(timer); timer = setTimeout(() => { for (const set of panels.values()) for (const p of set) if (p.updateBlocks) p.updateBlocks(); }, 250);
     if (uri) onSourceEvent(uri);                    // PR B2a: refresh open documents (C1) or offer it
   };
-  return ["**/designs/**/*.md", "**/designs/diagrams/registry.yml", "**/docs/architecture/**/*.md"].flatMap((glob) => {
+  // T-97 lane C2 (7.4): a draw.io save re-renders every open view from the source; no Markdown is written for it,
+  // because the block's image link points at the source itself.
+  return ["**/designs/**/*.md", "**/designs/**/*.drawio.svg", "**/designs/diagrams/registry.yml", "**/docs/architecture/**/*.md"].flatMap((glob) => {
     const w = vscode.workspace.createFileSystemWatcher(glob);
     return [w, w.onDidChange(again), w.onDidCreate(again), w.onDidDelete(again)];
   });

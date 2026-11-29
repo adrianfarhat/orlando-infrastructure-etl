@@ -89,7 +89,8 @@
       if (!menuState && !dialogOpen) updateDiagrams(); else render.pending = true;
     }
     else if (m.type === "name") { if (nameView && m.seq === nameSeq) nameView.named(m); }
-    else if (m.type === "created") status(`Created ${m.id} (${m.path}) and placed it here; its source is open beside this view.`);
+    else if (m.type === "created") status(`Created ${m.id} (${m.path}) and placed it here; ` + (m.opened
+      ? `its source is open beside this view${m.format === "drawio-svg" ? " in draw.io" : ""}.` : "its source was not opened (see the message)."), !m.opened);
     else if (m.type === "placeLater") { state.pending = { id: m.id, path: m.path, reason: m.reason, placing: false }; notice(); }
     else if (m.type === "placeNow") { if (state.pending && state.pending.id === m.id) placing(true); }
     else if (m.type === "generated") {
@@ -309,38 +310,60 @@
     return found || null;
   }
 
+  // ------------------------------------------------------------------ visual diagrams (T-97 lane C2; diagram library 6.7)
+  /** A visual block's generated lines: the caption (Markdown), then the source image itself through <img> (never inline
+   *  SVG), from the webview address the host gave it (designs/ only, with ?v=<mtime>), or a placeholder saying why not. */
+  function visualHtml(lines, info) {
+    const out = h("div", { class: "dg-visual" }, mdHtml(C.visualCaption(lines).join("\n")));
+    const v = info && info.visual, title = (info && info.source && info.source.title) || (info && info.id) || "diagram";
+    if (v && v.uri && !v.state) out.append(h("img", { class: "dg-image", src: v.uri, alt: title, "data-mtime": String(v.mtime || ""), draggable: "false" }));
+    else out.append(h("div", { class: "dg-notice warn dg-placeholder", role: "alert", "data-visual": (v && v.state) || "unknown" },
+      h("span", { text: v && v.message ? `The diagram image is not shown: ${v.message}.` : "The diagram image is not available." })));
+    return out;
+  }
+  /** The copy in the document of a visual block, as text (its image link points at the source, which is shown above). */
+  const copyText = (lines) => h("pre", { class: "dg-copytext" }, lines.join("\n"));
+
   function diagramBlock(seg) {
     const embedded = state.lines.slice(seg.start + 1, seg.end - 1);
     const info = infoFor(seg, render.used);
     const st = info ? info.state : "pending";
     const src = info && info.source;
+    const visual = !!(src && src.format === "drawio-svg");
     const pencil = h("button", { type: "button", class: "edit-diagram", "data-id": seg.id, text: "✎",
-                                 title: "Edit Diagram: open its authoritative source", "aria-label": `Edit diagram ${seg.id}`,
-                                 onclick: () => post({ type: "editDiagram", id: seg.id }) });
+                                 title: visual ? "Edit Diagram: open its authoritative source in draw.io" : "Edit Diagram: open its authoritative source",
+                                 "aria-label": `Edit diagram ${seg.id}`, onclick: () => post({ type: "editDiagram", id: seg.id }) });
+    // 7.6 (R3): a feature-owned, active diagram can be retired from its block; its references are listed first
+    const retire = src && src.owner && src.owner.kind === "feature" && src.status === "active"
+      ? h("button", { type: "button", class: "retire-diagram", "data-id": src.id, text: "Retire…", title: "Retire this diagram: lists every reference, then asks to confirm",
+                      onclick: () => post({ type: "retireDiagram", id: src.id }) }) : null;
     const head = h("div", { class: "gen-label" }, h("span", { text: `Diagram · ${seg.id}` }),
+      src ? h("span", { class: `fmt-tag ${C.formatBadge(src.format).cls}`, text: C.formatBadge(src.format).text }) : null,
       src && src.id !== seg.id ? h("span", { class: "alias", text: `stable ID ${src.id}` }) : null,
-      src && src.path ? h("span", { class: "src", text: `source: ${src.path}` }) : null, h("span", { class: "grow" }), pencil);
-    const md = (lines) => mdHtml(lines.join("\n"));
+      src && src.path ? h("span", { class: "src", text: `source: ${src.path}` }) : null, h("span", { class: "grow" }), retire, pencil);
+    const md = (lines, generated) => (visual ? (generated ? visualHtml(lines, info) : copyText(lines)) : mdHtml(lines.join("\n")));
     const note = (cls, text, ...extra) => h("div", { class: `dg-notice ${cls}`, role: cls === "warn" ? "alert" : "note" }, h("span", { text }), ...extra);
-    const copy = (label) => h("details", { class: "dg-copy" }, h("summary", { text: label }), md(embedded));
-    const version = (cls, label, lines) => h("div", { class: `dg-version ${cls}` }, h("div", { class: "dg-vlabel", text: label }), md(lines));
+    const copy = (label) => h("details", { class: "dg-copy" }, h("summary", { text: label }), md(embedded, false));
+    const version = (cls, label, lines, generated) => h("div", { class: `dg-version ${cls}` }, h("div", { class: "dg-vlabel", text: label }), md(lines, generated));
     const diff = () => (info.diff && info.diff.length ? h("details", { class: "dg-diff" }, h("summary", { text: "Show the text differences" }),
       h("pre", { class: "diff" }, ...info.diff.map((l) => h("span", { class: /^\+(?!\+\+)/.test(l) ? "add" : /^-(?!--)/.test(l) ? "del" : "", text: `${l}\n` })))) : null);
     const body = [];
     if (st === "pending") {
       const why = state.blocks && state.blocks.error;
       body.push(note("info", why ? `Shown as copied in this document: its source could not be checked (${why}).`
-                                 : "Shown as copied in this document while its source is checked…"), md(embedded));
-    } else if (st === "current") body.push(md(info.generated));
-    else if (st === "fingerprint") body.push(md(info.generated), note("info", "Matches its source; only its marker is out of date (python -m tools.design index updates it)."));
-    else if (st === "empty") body.push(note("info", "Empty in this document: shown from its source (python -m tools.design index fills it in)."), md(info.generated));
-    else if (st === "outdated") body.push(note("info", "Out of date in this document: its source changed and this copy was not edited. Shown from the source; python -m tools.design index updates the copy."),
-                                          md(info.generated), copy("Show the out-of-date copy in this document"), diff());
+                                 : "Shown as copied in this document while its source is checked…"), md(embedded, false));
+    } else if (st === "current") body.push(md(info.generated, true));
+    else if (st === "fingerprint") body.push(md(info.generated, true), note("info", "Matches its source; only its marker is out of date (python -m tools.design index updates it)."));
+    else if (st === "empty") body.push(note("info", "Empty in this document: shown from its source (python -m tools.design index fills it in)."), md(info.generated, true));
+    else if (st === "outdated") body.push(note("info", visual
+        ? "Out of date in this document: its title or path changed (the image itself always comes from the source). Shown from the source; python -m tools.design index updates the copy."
+        : "Out of date in this document: its source changed and this copy was not edited. Shown from the source; python -m tools.design index updates the copy."),
+                                          md(info.generated, true), copy("Show the out-of-date copy in this document"), diff());
     else if (st === "conflict") body.push(note("warn", `${CONFLICT_TEXT[info.conflict] || "Changed outside its source."} It is never overwritten automatically (E15).`,
         h("button", { type: "button", class: "review", text: "Review…", title: "Compare both versions, then discard the manual change or apply it to the source",
                        onclick: () => post({ type: "reviewConflict", line: seg.start, id: seg.id, version: state.version }) })),
-      h("div", { class: "dg-both" }, version("authoritative", `Authoritative source${src && src.path ? ` · ${src.path}` : ""}`, info.generated),
-                                      version("document-copy", "Copy in this document · differs from its source", embedded)),
+      h("div", { class: "dg-both" }, version("authoritative", `Authoritative source${src && src.path ? ` · ${src.path}` : ""}`, info.generated, true),
+                                      version("document-copy", "Copy in this document · differs from its source", embedded, false)),
       diff(), h("div", { class: "dg-fix", text: info.message }));
     else if (st === "retired") body.push(note("warn", info.message || "This diagram was retired (E11).",
       h("button", { type: "button", class: "remove-ref", text: "Remove reference", title: "Remove this block (one undoable edit)",
@@ -350,7 +373,8 @@
     const el = block(seg.start, seg.end, `readonly diagram dg-${st}`,
                      h("div", { class: `gen dg dg-${st}`, "data-diagram": seg.id, "data-state": st, "aria-readonly": "true" }, head, ...body));
     el.fdKey = JSON.stringify([st, seg.id, embedded, info && info.generated, info && info.conflict, info && info.message,
-                               src && src.id, src && src.path, st === "pending" && state.blocks && state.blocks.error]);
+                               src && src.id, src && src.path, src && src.format, src && src.status, info && info.visual,
+                               st === "pending" && state.blocks && state.blocks.error]);
     return el;
   }
 
@@ -476,6 +500,19 @@
     const name = h("input", { type: "text", class: "dg-name", "aria-label": "Diagram name", placeholder: "for example Pipe inspection flow", maxlength: "120" });
     const category = h("select", { class: "dg-category", "aria-label": "Category" },
       ...CATEGORIES.map((c) => h("option", { value: c, text: c, selected: c === (SECTION_CATEGORY[sectionAt(at)] || "other") })));
+    // 7.2: Mermaid (code-first) or draw.io (visual); DBML is shown as "later" and cannot be chosen
+    let format = "mermaid-md";
+    const FORMATS = [["mermaid-md", "Mermaid (code-first)", true], ["drawio-svg", "draw.io (visual)", true], ["dbml", "DBML (later)", false]];
+    const formats = h("div", { class: "dg-formats", role: "radiogroup", "aria-label": "Format" },
+      ...FORMATS.map(([value, label, enabled]) => h("label", { class: enabled ? "" : "disabled", title: enabled ? "" : "reserved for a later, separately approved design" },
+        h("input", { type: "radio", name: "dg-format", value, checked: value === format, disabled: !enabled,
+                     onchange: (e) => { if (e.target.checked) { format = value; hint.textContent = HINTS[value]; preview(); } } }),
+        h("span", { text: label }))));
+    const HINTS = {
+      "mermaid-md": "Creates one standalone Mermaid source owned by this feature, registers it with a stable ID, and inserts a reference here. The source is not copied into this document.",
+      "drawio-svg": "Creates one draw.io diagram (.drawio.svg, one page, white background) owned by this feature, registers it with a stable ID, inserts a reference here and opens it in draw.io beside this view. Its layout stays exactly as drawn; this document shows its image.",
+    };
+    const hint = h("div", { class: "dg-hint", text: HINTS[format] });
     const ownerText = h("span", { class: "owner-text" });
     const change = h("button", { type: "button", class: "change-owner", text: "Change owner…" });
     const ownerPick = h("div", { class: "owner-pick", hidden: true });
@@ -491,13 +528,13 @@
       if (!name.value.trim()) { file.textContent = "Enter a name."; file.className = "dg-file"; return; }
       file.textContent = "Checking the name…"; file.className = "dg-file";
       const seq = ++nameSeq;                                   // any reply for an earlier name is now ignored
-      timer = setTimeout(() => post({ type: "previewName", seq, owner, title: name.value, category: category.value }), 200);
+      timer = setTimeout(() => post({ type: "previewName", seq, owner, title: name.value, category: category.value, format }), 200);
     };
     const d = dialog("Make New Diagram", h("div", { class: "make-new" },
         h("label", {}, "Name", name), h("label", {}, "Category", category),
+        h("div", { class: "format-row" }, h("span", { class: "k", text: "Format" }), formats),
         h("div", { class: "owner-row" }, h("span", { class: "k", text: "Owner" }), ownerText, change), ownerPick,
-        h("div", { class: "dg-hint", text: "Creates one standalone Mermaid source owned by this feature, registers it with a stable ID, and inserts a reference here. The source is not copied into this document." }),
-        file),
+        hint, file),
       [h("button", { type: "button", text: "Cancel", onclick: () => d.close() }), create], () => { nameView = null; clearTimeout(timer); });
     nameView = {
       named(m) { named = m; file.textContent = m.problem || `File: ${m.path}`; file.className = m.problem ? "dg-file bad" : "dg-file"; create.disabled = !!m.problem || !m.path || !!pendingOwner; },
@@ -522,7 +559,7 @@
       if (create.disabled || !named || named.problem) return;
       d.close();
       status("Creating the diagram…");
-      post({ type: "makeNew", at, version: state.version, owner, title: name.value, category: category.value });
+      post({ type: "makeNew", at, version: state.version, owner, title: name.value, category: category.value, format });
     });
     name.addEventListener("input", preview); category.addEventListener("change", preview);
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") { create.click(); e.preventDefault(); } });
@@ -547,12 +584,15 @@
   }
 
   function openLibrary(at, preset) {
-    const search = h("input", { type: "search", placeholder: "Search by name, ID, former ID, category, source document or owning feature", "aria-label": "Search diagrams" });
+    const search = h("input", { type: "search", placeholder: "Search by name, ID, former ID, category, format, source document or owning feature", "aria-label": "Search diagrams" });
     if (preset) search.value = preset;
+    // 7.1: visual and code-first diagrams in one library; a format filter next to the search
+    const fmtFilter = h("select", { class: "fmt-filter", "aria-label": "Format" },
+      h("option", { value: "all", text: "All formats" }), h("option", { value: "mermaid", text: "Mermaid" }), h("option", { value: "drawio", text: "draw.io" }));
     const tree = h("ul", { class: "tree", role: "tree", "aria-label": "Diagram library" });
     let selected = null;
     const insertBtn = h("button", { type: "button", class: "primary", text: "Insert", disabled: true, onclick: () => { if (selected) choose(selected.dataset.id); } });
-    const d = dialog(preset ? `Add Existing Diagram — place ${preset}` : "Add Existing Diagram", h("div", {}, search, tree),
+    const d = dialog(preset ? `Add Existing Diagram — place ${preset}` : "Add Existing Diagram", h("div", {}, h("div", { class: "lib-search" }, search, fmtFilter), tree),
                      [h("button", { type: "button", text: "Cancel", onclick: () => d.close() }), insertBtn], () => (libraryView = null));
     const version = state.version;
     const choose = (id) => { d.close(); post({ type: "insertDiagram", at, id, version }); };
@@ -577,12 +617,13 @@
       return li;
     };
     const item = (x, groupLabel) => {
-      const extra = [h("span", { class: "id", text: x.id })];
+      const badge = C.formatBadge(x.format);
+      const extra = [h("span", { class: "id", text: x.id }), h("span", { class: `fmt-tag ${badge.cls}`, text: badge.text })];
       if (x.category) extra.push(h("span", { class: "cat-tag", text: x.category }));
       if (x.owner) extra.push(h("span", { class: "id", text: `owned by ${x.owner}` }));
       if (x.problem) extra.push(h("span", { class: "bad", text: x.problem }));
-      const li = node("item", x.title, extra, null, [x.title, x.id, ...(x.aliases || []), x.category || "", x.owner || "", groupLabel, x.path].join(" "));
-      li.dataset.id = x.id; if (x.problem) li.dataset.problem = x.problem;
+      const li = node("item", x.title, extra, null, [x.title, x.id, ...(x.aliases || []), x.category || "", x.owner || "", groupLabel, x.path, badge.words].join(" "));
+      li.dataset.id = x.id; li.dataset.format = x.format || "mermaid-md"; if (x.problem) li.dataset.problem = x.problem;
       return li;
     };
     libraryView = {
@@ -609,18 +650,20 @@
       },
     };
     function filter() {
-      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-      tree.querySelectorAll("li.item").forEach((li) => (li.hidden = !words.every((w) => li.dataset.hay.includes(w))));
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean), fmt = fmtFilter.value;
+      const narrowed = words.length > 0 || fmt !== "all";
+      tree.querySelectorAll("li.item").forEach((li) => (li.hidden = !words.every((w) => li.dataset.hay.includes(w)) || !C.formatMatches(li.dataset.format, fmt)));
       tree.querySelectorAll("li.grp, li.cat").forEach((li) => {
-        const any = [...li.querySelectorAll("li.item")].some((x) => !x.hidden) || (!words.length && li.querySelector("li.empty"));
-        li.hidden = !any && words.length > 0;
-        if (words.length) setOpen(li, any);
+        const any = [...li.querySelectorAll("li.item")].some((x) => !x.hidden) || (!narrowed && li.querySelector("li.empty"));
+        li.hidden = !any && narrowed;
+        if (narrowed) setOpen(li, any);
       });
-      if (!words.length) tree.querySelectorAll("li.grp").forEach((li) => setOpen(li, false));
+      if (!narrowed) tree.querySelectorAll("li.grp").forEach((li) => setOpen(li, false));
       const first = tree.querySelector("li.item:not([hidden])");
-      select(words.length && first ? first : null);
+      select(narrowed && first ? first : null);
     }
     search.addEventListener("input", filter);
+    fmtFilter.addEventListener("change", filter);
     const visibleRows = () => [...tree.querySelectorAll("li")].filter((li) => li.offsetParent !== null && li.querySelector(":scope > .row"));
     d.dlg.addEventListener("keydown", (e) => {
       const rows = visibleRows(), cur = tree.querySelector('.row[aria-selected="true"]'), i = cur ? rows.indexOf(cur.parentElement) : -1;
