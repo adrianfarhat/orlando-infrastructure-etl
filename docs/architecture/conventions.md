@@ -324,3 +324,22 @@ Each block's `%% diagram-type:` marker follows its Type column: Architecture →
 
 Nothing was reclassified as `verified`. Candidates are listed as questions in the
 T-80 review, not applied.
+
+## 8. Hidden notes in Markdown
+
+Applies to every Markdown file in the repository (T-100; [designs/DECISIONS.md](../../designs/DECISIONS.md),
+2026-12-01; implemented in `tools/design/hidden.py`).
+
+- **Syntax.** A hidden note is an HTML comment from `<!--#` to `#-->`. GitHub and every other
+  Markdown renderer never show it; Feature Designer and VS Code's Markdown preview show it greyed out.
+- **Hide / Show** with Ctrl+Alt+H (Cmd+Alt+H) in any Markdown editor, or "Hide / Show" in Feature
+  Designer's "+" menu. On a heading it hides the whole section (to the next heading of the same or a
+  higher level); on a `<details>` line, the dropdown with its contents. Show restores the exact text.
+- **Hidden is not private.** The text stays in the file: GitHub's Raw view, the history and every
+  clone show it. Never use it for secrets or credentials.
+- **Comment ends inside a region.** The toggle escapes `-->` as `--#>` (and back on Show). Do not type
+  a raw `-->` inside a region: it ends the region early and the rest shows publicly.
+  `python -m tools.design check` reports such leaks, unclosed regions and stray `#-->` in every
+  Markdown file.
+- **The design tooling ignores hidden parts.** Diagram blocks and generated markers inside a region
+  are dormant (not reported, refreshed or counted), and hidden headings are not indexed.
