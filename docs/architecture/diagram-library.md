@@ -48,7 +48,8 @@ finding, placing, editing and maintaining it.
 3. **One library, one registry, one workflow** for both formats: Mermaid (code-first)
    and draw.io (visual-first). The format decides which editor opens.
 4. **Reuse never copies.** A diagram used by several documents has one source and one
-   owner.
+   owner. The one exception is an explicit **Save as a Copy** in Edit Diagram
+   (section 7.3.1); Add Existing Diagram never copies.
 5. **Existing diagrams behave as if made with Make New Diagram.** Each gets a registry
    entry and, after an approved migration, its own source document. Nothing is
    converted between formats.
@@ -68,7 +69,7 @@ section does not change with each M1 document.
 |---|---|---|
 | `docs/architecture/` (conventions.md 1, database-schema.md 3, etl-workflow.md 5, system-architecture.md 5) | 14 | registered as `AD-0001` to `AD-0014` (stage M0), each with its former catalog ID as an alias; `mermaid-embedded` until its document is extracted (M1), then `mermaid-md` with a standalone source in `docs/architecture/diagrams/` and a generated copy in the document |
 | `docs/agents/development-status.md` | 7 | embedded Mermaid (planning, not in the library, U2) |
-| `designs/templates/` | 2 | examples in templates (not diagrams); plus `visual-diagram.drawio.svg`, the starter file of a new visual diagram |
+| `designs/templates/` | 2 | examples in templates (not diagrams); plus `visual-diagram.drawio.svg`, the (transparent) starter file of a new visual diagram |
 | Feature-owned sources (`diagrams/` folders under `designs/features/`) | none committed | `mermaid-md` or `drawio-svg`, created with `new diagram` (Make New Diagram) |
 
 - **The registry** `designs/diagrams/registry.yml` exists and holds the 14 architecture
@@ -78,7 +79,9 @@ section does not change with each M1 document.
   `registry adopt-architecture` (M0), `registry relink`, `registry retire`,
   `registry unlock`, `registry move`, `registry adopt-moves`, `registry move-back`,
   `registry extract` (with `--revert`), `architecture snapshot|copy|verify`, `resolve`,
-  `reconcile`, `refresh-blocks`, `transaction …`, `drawio-diff`, `setup-git-diff`,
+  `reconcile`, `refresh-blocks`, `copy diagram`, `switch-blocks` (section 7.3.1),
+  `transaction …`, `drawio-diff`, `setup-git-diff`,
+  `appearance` (version 2, fully transparent; `--check`, `--clear-white`; section 4),
   `index` and `check`, and the read-only Feature Designer JSON interface.
 - **Feature Designer** (PR B1–B2b-2b, draw.io C2): Place Diagram (Add Existing, Make New,
   in either format), Edit Diagram (draw.io for a visual diagram), rendering from the
@@ -150,7 +153,7 @@ diagrams:
     owner: {kind: feature, ref: FD-0001}
     format: drawio-svg
     category: system-architecture
-    path: designs/features/diagrams/test1_system-architecture_one-map-pan.drawio.svg
+    path: designs/features/diagrams/test1_one-map-pan.drawio.svg
     aliases: []
     status: active
     created: 2026-11-22
@@ -197,10 +200,21 @@ One table in the tooling drives validation, resolution, rendering and the editor
   `<mxfile>` attribute and the SVG image part are never read for identity. It is visible in
   draw.io's Edit Data; this was the only placement tested that survived repeated draw.io
   saves (an attribute in the SVG image part is lost on the first save; an attribute on
-  `<mxfile>` survives but is undocumented and is not relied on). New files are created
-  with a white background, which reaches the exported image and keeps contrast in dark
-  themes. The extension always compresses the embedded graph, so readable diffs need
-  the diff helper (section 11).
+  `<mxfile>` survives but is undocumented and is not relied on). **Light and dark pages
+  (DECISIONS 2026-11-30, revised the same day).** Diagrams are fully transparent: no
+  panel, no padding. After each save, `appearance` (version 2) rewrites the root `<svg>`
+  start tag: only `color-scheme: light dark` (draw.io writes `light`, which pins its
+  adaptive colours to light), so lines and text are black on a light page and white on a
+  dark one; a page background the author chose is kept, in draw.io's adaptive form; the
+  version 1 panel and padding are taken out again; and the marker
+  `data-fd-appearance="2"`. When the page has no background, the stale full-size page
+  rectangle an earlier save drew for an old white page is removed, the one change outside
+  the start tag. The editable diagram and everything else stay byte for byte the same.
+  Light or dark is decided by the page's `color-scheme` when it sets one (GitHub, Feature
+  Designer), otherwise by the operating system's app mode (VS Code's Markdown preview and
+  Mark Sharp). A diagram whose draw.io **Adaptive colors** setting is **None** stays as
+  drawn (light) everywhere. The extension always compresses the embedded graph, so
+  readable diffs need the diff helper (section 11).
 - **`mermaid-embedded`** exists for adoption (stage M0, section 12). It is read-only to
   tools; an entry leaves it when its diagram is extracted (stage M1, `registry extract`).
   The format stays accepted after M1, for `registry extract --revert` and for history,
@@ -218,22 +232,31 @@ One table in the tooling drives validation, resolution, rendering and the editor
 ### 5.1 File names
 
 ```text
-<owner-slug>_<category>_<diagram-name>.<ext>
+<owner-slug>_<diagram-name>.<ext>
 ```
+
+The category is not part of the name (DECISIONS 2026-11-29, replacing
+`<owner-slug>_<category>_<diagram-name>.<ext>`; `source_name` in
+`tools/design/ownership.py`, `file_name` in `tools/design/drawio.py`).
 
 - **`owner-slug`**: the owning feature's file name without `.md` (for a parent feature,
   its folder name), or the owning document's file name without `.md`
   (`system-architecture`).
-- **`category`**: from the controlled list `system-architecture`, `data-model`,
-  `process`, `sequence`, `state`, `ui`, `legend`, `other` (U7). Make New
-  Diagram preselects a category from the section where "+" was used and lets the user
-  change it.
 - **`diagram-name`**: from the title, with the T-94 file-name rules (lower case,
   hyphens, Unicode dashes become `-`).
+- **Category** (a registry field, not a name part): from the controlled list
+  `system-architecture`, `data-model`, `process`, `sequence`, `state`, `ui`, `legend`,
+  `other` (U7). Make New Diagram preselects it from the section where "+" was used and
+  lets the user change it; the library's badges and filters use it.
 - Example: "One Map Pan" made in `designs/features/test1.md` becomes
-  `test1_system-architecture_one-map-pan.md` (Mermaid) or
-  `test1_system-architecture_one-map-pan.drawio.svg` (visual).
-- Collisions are refused. Names are made once, at creation, and are never parsed for
+  `test1_one-map-pan.md` (Mermaid) or `test1_one-map-pan.drawio.svg` (visual).
+- **No renames.** Sources made under the earlier rule keep their names, including the
+  14 architecture sources (for example
+  `system-architecture_system-architecture_current-state.md`) and feature diagrams
+  already in `designs/features/`.
+- Collisions are refused: two diagrams of one feature with the same title now get the
+  same name even if their categories differ, so Make New refuses the second and asks for
+  another title. Names are made once, at creation, and are never parsed for
   identity. A rename (`registry relink`) never changes the ID. The naming rule applies
   to new names only: a moved file keeps any valid name.
 
@@ -280,7 +303,8 @@ docs/architecture/
 - The source keeps its owner's name and location.
 - Other features and documents insert a reference (a marker with the ID). Reuse across
   documents happens only through stable IDs (U12). Nothing is copied, renamed or moved;
-  the library shows "used by".
+  the library shows "used by". The only copy is an explicit Save as a Copy in Edit
+  Diagram (section 7.3.1), which makes a new diagram and leaves the original unchanged.
 - **A reference is not ownership (U10).** Reuse never changes the owner recorded in the
   registry and in the file (`feature_id` or `owner_document`).
 - Changing a diagram's owner is a separate, explicit command, not part of this design.
@@ -564,7 +588,9 @@ Nothing is overwritten on the assumption that it is a stale copy.
    for a confirmation naming both.
 3. Feature Designer runs `python -m tools.design new diagram` (owner, title, format,
    category). It creates the source document and the registry entry safely
-   (section 8.1) and returns JSON. It never stages, commits or pushes.
+   (section 8.1) and returns JSON. It never stages, commits or pushes. A visual diagram
+   starts from the transparent template and is created already adapted (version 2:
+   fully transparent, following light and dark pages; section 4).
 4. It inserts the reference with the guarded `insert`. If the document changed in the
    meantime, the insert is refused; the diagram stays complete and registered, appears
    in the library, and the user is told to place it again.
@@ -578,9 +604,40 @@ Nothing is overwritten on the assumption that it is a stale copy.
   - `drawio-svg`: `vscode.openWith(uri, "hediet.vscode-drawio-text")`;
   - `mermaid-md`: the text editor at the Mermaid block;
   - `mermaid-embedded` (transitional): the owning document at its block.
-- A diagram owned elsewhere opens its original source, never a copy.
+- A diagram owned elsewhere opens its original source, never a copy, unless the user
+  chooses Save as a Copy (section 7.3.1).
 - A missing, ambiguous, moved or retired diagram shows its catalogued error with the
   fix (section 9).
+
+#### 7.3.1 Copy on edit (DECISIONS 2026-11-30)
+
+- **When it asks.** Edit Diagram on a feature-owned diagram used in **two or more**
+  feature documents (open documents counted in their current, possibly unsaved, text)
+  first asks: **Update Everywhere** (the original opens, as above) or **Save as a
+  Copy…**. A diagram used in one document opens directly. Architecture, retired and
+  missing diagrams are never copied.
+- **The copy** is a new registered diagram with its own stable ID, owned by the feature
+  being edited, with the original's format and category, and
+  `created_from: {diagram: <the diagram it was copied from>, commit: <HEAD>, via: copy}`
+  (section 3.2). The user names it and ticks the documents that should use it; only
+  those switch, every other document keeps the original, which is never changed. The
+  copy then opens in its editor.
+- **Names** use `__` between names: 1st copy `<original>__<copy 1>`, 2nd
+  `<original>__<copy 1>__<copy 2>`, nth (n ≥ 3) `<original>__<n-2>__<copy n-1>__<copy n>`
+  (the 6th is `original__4__copy-5__copy-6`). `<original>` is the original source's file
+  name without its extension. The history comes from the `created_from` links, never
+  from parsing names; an existing name is refused (`tools/design/copies.py`).
+- **Switching blocks.** Open documents switch in their editor, one undoable unsaved
+  edit each (designer op `switch`). Closed documents are switched by `switch-blocks`
+  as one recoverable update: a `refresh-blocks`-style record with `tool: switch-blocks`
+  and the two IDs, completed or undone with Resolve Interrupted Update (E16;
+  `switch` in `tools/design/transactions.py`). Blocks with a manual change (E15),
+  documents open in another window and documents held by an unresolved update are never
+  switched. If a switch fails after the copy was made, the copy stays registered and the
+  message names each document not switched.
+- **Commands.** `python -m tools.design copy diagram ID --feature FD-nnnn --title NAME [--json]`
+  and `python -m tools.design switch-blocks --from ID --to COPY --file PATH --expect SHA256 ... [--json]`;
+  designer operations `copy-plan` (read only) and `switch` (edits only).
 
 ### 7.4 Saving a source (sync)
 
@@ -940,7 +997,7 @@ unchanged from T-97 Phase 1 (decision 4 in [DECISIONS.md](../../designs/DECISION
 | E7 | Registered path missing, not found (for `mermaid-embedded`: the block is not found at its owner document, heading and ordinal, for example after a heading rename; U11) | `FD-0001-D3's source … does not exist` / `AD-0013: no diagram at system-architecture.md#<anchor> (block 1); candidate: line …; run registry relink AD-0013 …` |
 | E8 | An ID and an alias collide (for example a former catalog ID issued or registered as an ID) | `… is both a registry ID and an alias of AD-0010` |
 | E9 | Owner does not exist, or the ID prefix does not match the owner kind | `FD-0002-D1 is owned by FD-0001 in the registry: the ID prefix must be the owner's` / `AD-0003 is owned by a feature: AD- IDs belong to document owners` |
-| E10 | Visual file has more than one page, no decodable graph (also: not an SVG, too large, nested too deeply, an invalid graph), or a transparent, `none` or missing background; any other opaque background is accepted | a specific message for each, for example `… has a transparent background: in draw.io choose Format (nothing selected) → Background → white …` |
+| E10 | Visual file has more than one page or no decodable graph (also: not an SVG, too large, nested too deeply, an invalid graph); any page background, including none, is accepted (DECISIONS 2026-11-30) | a specific message for each, for example `… has 2 pages; a visual diagram has exactly one page …` |
 | E11 | Reference to a retired diagram | `FD-0001-D3 was retired on …` |
 | E12 | Lock held, or registry changed during a command | `another diagram command is running` / `the registry changed while creating …; nothing was written` (a leftover lock is removed only with `registry unlock --confirm`, section 8.1) |
 | E13 | Hand-written image of a `.drawio.svg` (a Markdown image or `<img src>`) in hand-written Markdown under `designs/`, outside a diagram block; plain links are not reported | `…md line 40 links …x.drawio.svg directly: use a diagram block (FD-0001-D3) so the reference survives moves` |
@@ -1005,6 +1062,13 @@ migrated losslessly instead (only the marker gains its fingerprint).
   creates the diagram file; only opening is refused.
 - **Never installs, upgrades or configures the extension.** Feature Designer only reads
   its version and the offline setting.
+- **After each save** of a `.drawio.svg` under `designs/`, Feature Designer runs
+  `appearance` (version 2, fully transparent) on it (section 4; DECISIONS 2026-11-30,
+  revised the same day), only if the file is unchanged since it was read (`--expect`) and
+  has no unsaved changes in an editor; the draw.io editor stays clean.
+  `appearance --check` lists files saved elsewhere or still at version 1 that need it, and
+  `appearance --clear-white` removes the white page background of the old template from
+  the editable diagram (any other colour is the author's and is kept).
 - **Network.** In the real-editor verification the draw.io webview made no non-local
   request. The VS Code 1.146.0 workbench itself made one Marketplace `extensionquery`
   request (also with recommendations and experiments switched off); it comes from
@@ -1250,3 +1314,7 @@ status note at the top of this page.
   fingerprint").
 - **U14 supersedes T-96 decision 3 for architecture documents** (blank source lines
   written as `%%`); feature documents keep that rule.
+- **DECISIONS 2026-11-29 supersedes the file-name rule of decision 19**: new names drop
+  the category (section 5.1).
+- **DECISIONS 2026-11-30 makes one exception to "reuse never copies"**: Save as a Copy
+  in Edit Diagram (section 7.3.1).

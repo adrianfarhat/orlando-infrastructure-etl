@@ -1,7 +1,0 @@
-Pre-M1 fixture for the tools.design tests (T-97 M1).
-
-Every file here is `git show bb716f7:<path>` byte for byte, with ".pre-m1" appended to its name
-(so repository-wide Markdown scans never read these copies). bb716f7 is main after the M1-0
-tooling merge (#24), before the M1 migration: the 14 architecture diagrams are registered as
-mermaid-embedded. test_design.copy_pre_m1() restores the original names in a test workspace.
-Never edit these files; regenerate them only from that commit.
