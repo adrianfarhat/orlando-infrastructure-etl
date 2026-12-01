@@ -157,37 +157,6 @@ Development incorporates:
 
 The intention is to maintain traceability between the original infrastructure management problem, the information required to address it, and the software functionality developed to support it.
 
-## Development Tooling
-
-The repository includes supporting development tools created to manage the complexity of the platform's design and implementation.
-
-### Feature Designer
-
-A custom Visual Studio Code extension for designing, documenting, and managing software features.
-
-Capabilities include:
-
-- Structured feature documentation.
-- Mermaid diagram creation and editing.
-- Draw.io visual diagram editing.
-- Centralized diagram registration.
-- Stable diagram identifiers.
-- Diagram reuse across documents.
-- Source synchronization.
-- Conflict detection.
-- File rename and move integration.
-- Transaction recovery.
-
-### Impact Analysis Engine
-
-A repository-level change impact analysis tool designed to identify relationships between system components, documentation, configuration, and implementation changes.
-
-### Design Tooling
-
-Supporting command-line tools for managing feature specifications, architecture diagrams, documentation indexes, registry validation, and design consistency.
-
-These tools support a structured, traceable, and testable development process.
-
 ## Technology
 
 The project uses technologies across several technical domains.
@@ -201,15 +170,12 @@ The project uses technologies across several technical domains.
 | Mapping | MapLibre GL |
 | System Modeling | Mermaid, draw.io, entity relationship diagrams |
 | Development Environment | Visual Studio Code, Git, GitHub |
-| Development Tooling | Custom Python CLI tools and VS Code extensions |
 
 ## Project Status
 
 **Active development — experimental research and engineering prototype.**
 
 The project is being developed incrementally, beginning with foundational data integration, system architecture, development tooling, and infrastructure modeling.
-
-The completed development tooling provides the foundation for subsequent implementation of infrastructure assessment, maintenance coordination, decision-support logic, and municipal-facing application features.
 
 The repository contains a combination of implemented functionality, architectural specifications, proposed capabilities, experimental workflows, and supporting documentation.
 
@@ -234,12 +200,6 @@ The long-term direction is toward a more connected representation of the built e
 ## Documentation
 
 - [System Architecture](docs/architecture/)
-- [Feature Designs](designs/features/)
-- [Diagram Library](designs/diagrams/)
-- [Design Decisions](designs/DECISIONS.md)
-- [Design Tooling](designs/README.md)
-- [Feature Designer](tools/feature-designer/)
-- [Development Task Board](docs/agents/task-board.md)
 
 ## About This Project
 
